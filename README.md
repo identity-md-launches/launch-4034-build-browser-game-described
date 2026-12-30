@@ -22,7 +22,11 @@ npm run dev
 
 ```bash
 npm run build
+npx vite preview
 ```
+
+Open the preview address printed by Vite to play the production build in `dist/`.
+See [DESIGN.md](DESIGN.md) for the game's design and validation results.
 
 `npm run build` first reads `src/game` the way the publisher will (`scan/check.mjs`) and
 stops, naming the file, the line and the reason, if the publisher would refuse the source.

@@ -45,7 +45,7 @@ function icon(ctx: CanvasRenderingContext2D, kind: Kind, x: number, y: number, s
   ctx.fill('nonzero');
 }
 
-/** A small picture for each aim: beside its words on a phone, and alone where there is no room for words. */
+/** A small picture for each aim. */
 function aimIcon(ctx: CanvasRenderingContext2D, name: AimIcon, x: number, y: number, s: number): void {
   if (name === 'tree') { icon(ctx, 'fir', x, y, s); return; }
   if (name === 'flower') { icon(ctx, 'flower', x, y, s); return; }
@@ -108,35 +108,51 @@ interface Box { x: number; y: number; w: number; h: number }
 const CARD_ROW = 25;
 /** On a phone the rows are closer and each has its picture. */
 const PHONE_ROW = 21;
+const COMPACT_ROW = 18;
 const TILE = 28;
 
 /** How much room the aims take in words. */
-function cardSize(ctx: CanvasRenderingContext2D, aims: AimState[], phone: boolean): { w: number; h: number } {
+function cardSize(ctx: CanvasRenderingContext2D, aims: AimState[], phone: boolean, short = false): { w: number; h: number } {
   ctx.font = `600 14px ${FONT}`;
-  return { w: Math.ceil(Math.max(...aims.map((a) => ctx.measureText(`${a.aim.text}: 0`).width))) + (phone ? 42 : 52), h: phone ? 33 + aims.length * PHONE_ROW : 40 + aims.length * CARD_ROW };
+  return { w: Math.ceil(Math.max(...aims.map((a) => ctx.measureText(short ? aimWords(a, true) : `${a.aim.text}: 0`).width))) + (phone ? 42 : 52), h: phone ? 33 + aims.length * PHONE_ROW : 40 + aims.length * CARD_ROW };
 }
 
-/** The aims in words, on a card. Returns where it stands. */
-function aimCard(ctx: CanvasRenderingContext2D, aims: AimState[], x: number, y: number, phone: boolean, calm: boolean): Box {
-  const { w, h } = cardSize(ctx, aims, phone);
-  const [pad, row, head] = phone ? [10, PHONE_ROW, 28] : [14, CARD_ROW, 34];
-  const mark = x + (phone ? 19 : 23);
+function aimWords(a: AimState, short: boolean): string {
+  if (short) return a.aim.need > 1 ? `${a.aim.short} ${a.have}/${a.aim.need}` : a.aim.short;
+  return a.aim.need > 1 && !a.done ? `${a.aim.text}: ${a.have}` : a.aim.text;
+}
+
+/** The aims in words, on a card. */
+function aimCard(ctx: CanvasRenderingContext2D, aims: AimState[], box: Box, phone: boolean, calm: boolean, short = false, compact = false): void {
+  const { x, y, w, h } = box;
+  const [pad, row, head] = compact ? [10, COMPACT_ROW, 21] : phone ? [10, PHONE_ROW, 28] : [14, CARD_ROW, 34];
+  const words = aims.map((a) => aimWords(a, short));
+  const rows = compact ? Math.ceil(aims.length / 2) : aims.length;
+  let firstWidth = w;
+  if (compact && rows < aims.length) {
+    ctx.font = `400 14px ${FONT}`;
+    const widths = words.map((label) => ctx.measureText(label).width + 27);
+    firstWidth = Math.max(Math.max(...widths.slice(0, rows)), Math.min(w / 2, w - Math.max(...widths.slice(rows))));
+  }
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  const words = aims.map((a) => (a.aim.need > 1 && !a.done ? `${a.aim.text}: ${a.have}` : a.aim.text));
   panel(ctx, x, y, w, h, 12);
   ctx.fillStyle = INK;
-  ctx.fillText('Today, if you like', x + pad, y + (phone ? 17 : 20));
+  ctx.font = `600 14px ${FONT}`;
+  ctx.fillText('Today, if you like', x + pad, y + (compact ? 12 : phone ? 17 : 20));
   aims.forEach((a, i) => {
-    const cy = y + head + row * (i + 0.5);
-    if (a.glow > 0) { ctx.globalAlpha = Math.min(1, a.glow * 2) * 0.36; ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(x + 6, cy - row / 2 + 0.5, w - 12, row - 1, 8); ctx.fill(); ctx.globalAlpha = 1; }
-    if (a.done) tick(ctx, mark, cy, 8 + (calm ? 0 : Math.max(0, a.glow - 0.8) * 22));
-    else if (phone) { ctx.fillStyle = INK; aimIcon(ctx, a.aim.icon, mark, cy, 7.5); } else { ctx.strokeStyle = 'rgba(251, 244, 228, 0.75)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(mark, cy, 7.5, 0, Math.PI * 2); ctx.stroke(); }
+    const second = i >= rows;
+    const cx = second ? x + firstWidth : x;
+    const columnWidth = second ? w - firstWidth : firstWidth;
+    const cy = y + head + row * ((i % rows) + 0.5);
+    const mark = cx + (compact ? 12 : phone ? 19 : 23);
+    if (a.glow > 0) { ctx.globalAlpha = Math.min(1, a.glow * 2) * 0.16; ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(cx + 4, cy - row / 2 + 0.5, columnWidth - 8, row - 1, 8); ctx.fill(); ctx.globalAlpha = 1; }
+    if (a.done) tick(ctx, mark, cy, compact ? 6.5 : 8 + (calm ? 0 : Math.max(0, a.glow - 0.8) * 22));
+    else if (phone && !compact) { ctx.fillStyle = INK; aimIcon(ctx, a.aim.icon, mark, cy, 7.5); } else { ctx.strokeStyle = 'rgba(251, 244, 228, 0.75)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(mark, cy, compact ? 5.5 : 7.5, 0, Math.PI * 2); ctx.stroke(); }
     ctx.fillStyle = INK;
     ctx.font = `400 14px ${FONT}`;
-    ctx.fillText(words[i], x + (phone ? 34 : 40), cy + 1);
+    ctx.fillText(words[i], cx + (compact ? 23 : phone ? 34 : 40), cy + 1);
   });
-  return { x, y, w, h };
 }
 
 /** The aims as a row of pictures. One just met says so in words, at `noteY`. Returns the boxes it stands in. */
@@ -193,24 +209,30 @@ export function clearOverlay(kit: Kit): void {
   ctx.fillRect(0, 0, 1, 1);
 }
 
-export function drawOverlay(kit: Kit, state: OverlayState): void {
+/** Returns true when the dab prompt needs the kit's objective slot. */
+export function drawOverlay(kit: Kit, state: OverlayState): boolean {
   const canvas = kit.hud.canvas;
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const layout: HudLayout = kit.hud.layout();
   const free = layout.free;
-  const margin = layout.shape === 'wide' ? 20 : 12;
+  const upright = layout.shape === 'upright';
+  const short = layout.shape === 'short';
+  const phone = upright || short;
+  const margin = phone ? 12 : 20;
   const left = free.left + margin;
   const right = free.right - margin;
   const top = free.top + 10;
   const bottom = free.bottom - 10;
-  if (right - left < 150 || bottom - top < 40) return;
+  if (right - left < 150 || bottom - top < 40) return state.paintPrompt && state.prompt !== '';
 
   // The brushes: a row under the top line. It sits right on a wide view and left on a phone.
-  const step = Math.min(layout.shape === 'wide' ? 38 : 32, (right - left - 12) / 6);
+  const card = cardSize(ctx, state.aims, phone);
+  const compact = upright && (top + 96 + card.h > layout.height * 0.39 || card.w > right - left);
+  const step = Math.min(compact ? 28 : phone ? 32 : 38, (right - left - 12) / 6);
   const rowW = step * 6 + 12;
   const rowH = step + 6;
-  const x0 = layout.shape === 'wide' ? right - rowW : left;
+  const x0 = phone ? left : right - rowW;
   panel(ctx, x0, top, rowW, rowH, 12);
   BRUSHES.forEach((b, i) => {
     const x = x0 + 6 + step * (i + 0.5);
@@ -224,6 +246,8 @@ export function drawOverlay(kit: Kit, state: OverlayState): void {
   });
   // What is in hand, in words, with its paint beside it.
   let low = top + rowH;
+  let brushRight = x0 + rowW;
+  const taken: Box[] = [{ x: x0, y: top, w: rowW, h: rowH }];
   if (bottom - low > 70) {
     ctx.font = `600 14px ${FONT}`;
     ctx.textBaseline = 'middle';
@@ -231,66 +255,68 @@ export function drawOverlay(kit: Kit, state: OverlayState): void {
     const name = BRUSHES[state.brush].paints;
     const paint = state.load.names();
     const w = Math.min(right - left, Math.max(rowW, ctx.measureText(paint).width + 42, ctx.measureText(name).width + 42));
-    const x = layout.shape === 'wide' ? right - w : left;
-    panel(ctx, x, low + 6, w, 46, 12);
+    const x = phone ? left : right - w;
+    const paintBox = { x, y: low + 6, w, h: compact ? 36 : 46 };
+    panel(ctx, x, paintBox.y, w, paintBox.h, 12);
     ctx.fillStyle = css(state.load.color);
     ctx.beginPath();
-    ctx.arc(x + 19, low + 29, 9, 0, Math.PI * 2);
+    ctx.arc(x + 19, paintBox.y + paintBox.h / 2, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = 'rgba(251, 244, 228, 0.8)';
     ctx.stroke();
     ctx.fillStyle = INK;
-    ctx.fillText(name, x + 36, low + 20);
+    ctx.fillText(name, x + 36, paintBox.y + (compact ? 11 : 14));
     ctx.font = `400 14px ${FONT}`;
-    ctx.fillText(paint, x + 36, low + 38);
-    low += 52;
+    ctx.fillText(paint, x + 36, paintBox.y + (compact ? 26 : 32));
+    low = paintBox.y + paintBox.h;
+    brushRight = Math.max(brushRight, x + w);
+    taken.push(paintBox);
   }
 
-  // The aims in words, and as a row of pictures at the easel, so the canvas and the valley over it stay clear.
-  // On a phone the words stand under the brushes, or on its side in the far corner. Where they would reach
-  // the middle of the view, as on a very small phone, the pictures stay.
-  const taken: Box[] = [{ x: x0, y: top, w: Math.max(rowW, 0), h: low - top }];
-  const phone = layout.shape !== 'wide';
-  const card = cardSize(ctx, state.aims, phone);
-  const cardX = layout.shape === 'short' ? right - card.w : left;
-  const cardY = layout.shape === 'upright' ? low + 6 : top;
-  const clear = layout.shape === 'upright' ? cardY + card.h < layout.height / 2 - 16 : layout.shape === 'short' ? cardX > x0 + rowW + 8 && (cardX > layout.width / 2 + 12 || cardY + card.h < layout.height / 2 - 10) : cardX + card.w + 8 < x0;
-  if (clear && cardY + card.h <= bottom && !(state.atEasel && (phone || state.begun))) {
-    taken.push(aimCard(ctx, state.aims, cardX, cardY, phone, state.calm));
-    if (layout.shape === 'upright') low = cardY + card.h;
-  } else {
-    const w = state.aims.length * TILE + 10;
-    const beside = layout.shape === 'wide' ? left : layout.shape === 'short' ? right - w : x0 + rowW + 8;
-    if (layout.shape !== 'upright' || beside + w <= right) taken.push(...aimTiles(ctx, state.aims, beside, top, right, layout.shape === 'upright' ? low + 6 : top + 44, state.calm));
-    else if (bottom - low > 44) {
-      taken.push(...aimTiles(ctx, state.aims, left, low + 6, right, low + 50, state.calm));
-      low += 44;
-    }
+  // Keep the wording on phones. Turn the card into two columns when the upright strip is shallow,
+  // and use shorter labels on its side if the full card would reach the right edge of the painting.
+  const shortWords = short && right - card.w < layout.width / 2 + layout.height * 0.37;
+  const sideCard = shortWords ? cardSize(ctx, state.aims, true, true) : card;
+  const twoColumns = compact || (short && right - sideCard.w < brushRight + 8);
+  const aimBox: Box = twoColumns
+    ? { x: left, y: low + 6, w: Math.min(320, right - left), h: 25 + Math.ceil(state.aims.length / 2) * COMPACT_ROW }
+    : { x: short ? right - sideCard.w : left, y: upright ? low + 6 : top, w: sideCard.w, h: sideCard.h };
+  if (aimBox.y + aimBox.h <= bottom && (phone || (aimBox.x + aimBox.w + 8 < x0 && !(state.atEasel && state.begun)))) {
+    aimCard(ctx, state.aims, aimBox, phone, state.calm, twoColumns || shortWords, twoColumns);
+    taken.push(aimBox);
+    if (upright || twoColumns) low = aimBox.y + aimBox.h;
+  } else if (!phone) {
+    taken.push(...aimTiles(ctx, state.aims, left, top, right, top + 44, state.calm));
   }
 
   // What the button does here.
-  if (!state.prompt) return;
+  if (!state.prompt) return false;
   const key = state.device === 'touch' ? 'Paint or use' : state.device === 'gamepad' ? 'RT' : 'Click';
   ctx.font = `600 16px ${FONT}`;
-  // On a very narrow phone the touch button beside it already carries its own name.
-  const chip = !(state.device === 'touch' && right - left < 330);
+  const sidePrompt = state.paintPrompt && short && !twoColumns;
+  const promptLeft = sidePrompt ? brushRight + 6 : left;
+  const promptRight = sidePrompt ? aimBox.x - 6 : right;
+  const room = promptRight - promptLeft;
+  // The touch button already carries its own name when repeating it would wrap the dab prompt.
+  const chip = !(state.device === 'touch' && (room < 330 || (state.paintPrompt && ctx.measureText(state.prompt).width + ctx.measureText(key).width + 52 > room)));
   const keyW = chip ? ctx.measureText(key).width + 18 : -6;
-  const lines = fit(ctx, state.prompt, Math.min(380, right - left - keyW - 34));
+  const lines = fit(ctx, state.prompt, Math.min(380, room - keyW - 34));
   const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
   const w = keyW + textW + 34;
   const h = 20 + lines.length * 21;
-  const middle = layout.shape === 'wide' ? layout.width / 2 : (free.left + free.right) / 2;
-  const x = Math.max(left, Math.min(right - w, middle - w / 2));
+  const middle = sidePrompt ? (promptLeft + promptRight) / 2 : phone ? (free.left + free.right) / 2 : layout.width / 2;
+  const x = Math.max(promptLeft, Math.min(promptRight - w, middle - w / 2));
   // Below the middle of the view, so it never covers what is being aimed at.
   // Over the canvas it goes to the top instead.
-  const wide = layout.shape === 'wide' || (layout.shape === 'short' && x > x0 + rowW + 8);
-  let y = state.paintPrompt ? (wide ? top : low + 8) : Math.min(bottom - h, Math.max(wide ? top : low + 8, layout.height / 2 + (layout.shape === 'short' ? 24 : 84)));
+  const wide = !phone || (short && x > brushRight + 6);
+  let y = state.paintPrompt ? (sidePrompt || !phone ? top : low + 6) : Math.min(bottom - h, Math.max(wide ? top : low + 8, layout.height / 2 + (short ? 24 : 84)));
   for (const b of taken) if (x < b.x + b.w + 6 && x + w > b.x - 6 && y < b.y + b.h + 6 && y + h > b.y - 6) y = b.y + b.h + 8;
   // Never over the thing being looked at: with too little room below, it goes just above.
   const mid = layout.height / 2;
   if (!state.paintPrompt && y < mid + 14 && y + h > mid - 14 && mid - 18 - h >= low + 6) y = mid - 18 - h;
-  if (y < top || y + h > bottom + 6 || (!wide && y < low)) return;
+  if (state.paintPrompt && phone && (w > room || y + h > Math.min(bottom, layout.height * 0.405))) return true;
+  if (y < top || y + h > bottom + 6 || (!wide && !sidePrompt && y < low)) return false;
   panel(ctx, x, y, w, h, 14);
   ctx.textBaseline = 'middle';
   if (chip) {
@@ -305,4 +331,5 @@ export function drawOverlay(kit: Kit, state: OverlayState): void {
   ctx.textAlign = 'left';
   ctx.fillStyle = INK;
   lines.forEach((l, i) => ctx.fillText(l, x + keyW + 20, y + 10 + 21 * (i + 0.5) + 1));
+  return false;
 }

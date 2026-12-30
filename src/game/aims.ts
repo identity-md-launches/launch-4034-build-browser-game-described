@@ -19,20 +19,20 @@ export interface Situation {
 export type Place = 'bowl' | 'sill' | 'mortar' | 'jar' | 'palette' | 'flower' | 'cabin' | 'lantern' | 'bow' | '';
 export interface Hint { text: string; at: Place }
 
-interface Aim { id: AimId; text: string; icon: AimIcon; need: number; have: (t: Tally) => number }
+interface Aim { id: AimId; text: string; short: string; icon: AimIcon; need: number; have: (t: Tally) => number }
 const AIMS: Aim[] = [
-  { id: 'kinds', text: 'Paint 3 kinds of thing', icon: 'tree', need: 3, have: (t) => t.kinds },
-  { id: 'feed', text: 'Feed the squirrel', icon: 'acorn', need: 1, have: (t) => t.fed },
-  { id: 'oak', text: 'Plant an acorn outside', icon: 'sprout', need: 1, have: (t) => t.planted },
-  { id: 'petal', text: 'Grind petals into paint', icon: 'flower', need: 1, have: (t) => t.ground },
-  { id: 'lanterns', text: 'Light the 4 path lanterns', icon: 'lantern', need: 4, have: (t) => t.lanterns },
-  { id: 'mix', text: 'Mix 3 colors', icon: 'drop', need: 3, have: (t) => t.mixes },
-  { id: 'friends', text: 'Bring 3 animals to the valley', icon: 'paw', need: 3, have: (t) => t.friends },
-  { id: 'shine', text: 'Paint 3 things in petal paint', icon: 'star', need: 3, have: (t) => t.shining },
-  { id: 'visit', text: 'Knock on a cabin you painted', icon: 'cabin', need: 1, have: (t) => t.visits },
-  { id: 'rainbow', text: 'See the rainbow after the rain', icon: 'bow', need: 1, have: (t) => t.rainbows },
-  { id: 'lake', text: 'Paint something on the lake', icon: 'wave', need: 1, have: (t) => t.onLake },
-  { id: 'oaks', text: 'Plant 3 acorns outside', icon: 'sprout', need: 3, have: (t) => t.planted },
+  { id: 'kinds', text: 'Paint 3 kinds of thing', short: 'Paint 3 kinds', icon: 'tree', need: 3, have: (t) => t.kinds },
+  { id: 'feed', text: 'Feed the squirrel', short: 'Feed squirrel', icon: 'acorn', need: 1, have: (t) => t.fed },
+  { id: 'oak', text: 'Plant an acorn outside', short: 'Plant acorn', icon: 'sprout', need: 1, have: (t) => t.planted },
+  { id: 'petal', text: 'Grind petals into paint', short: 'Grind petals', icon: 'flower', need: 1, have: (t) => t.ground },
+  { id: 'lanterns', text: 'Light the 4 path lanterns', short: 'Light lanterns', icon: 'lantern', need: 4, have: (t) => t.lanterns },
+  { id: 'mix', text: 'Mix 3 colors', short: 'Mix colors', icon: 'drop', need: 3, have: (t) => t.mixes },
+  { id: 'friends', text: 'Bring 3 animals to the valley', short: 'Bring animals', icon: 'paw', need: 3, have: (t) => t.friends },
+  { id: 'shine', text: 'Paint 3 things in petal paint', short: 'Use petal paint', icon: 'star', need: 3, have: (t) => t.shining },
+  { id: 'visit', text: 'Knock on a cabin you painted', short: 'Knock on cabin', icon: 'cabin', need: 1, have: (t) => t.visits },
+  { id: 'rainbow', text: 'See the rainbow after the rain', short: 'See rainbow', icon: 'bow', need: 1, have: (t) => t.rainbows },
+  { id: 'lake', text: 'Paint something on the lake', short: 'Paint on lake', icon: 'wave', need: 1, have: (t) => t.onLake },
+  { id: 'oaks', text: 'Plant 3 acorns outside', short: 'Plant acorns', icon: 'sprout', need: 3, have: (t) => t.planted },
 ];
 const DAYS: AimId[][] = [
   ['kinds', 'feed', 'oak', 'petal', 'lanterns'],

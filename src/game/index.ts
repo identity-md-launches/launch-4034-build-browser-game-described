@@ -51,6 +51,7 @@ const HANG_SECONDS = 9;
 const NUT_SIZE = 3.4;
 const EXPOSURE = 1.25;
 const CANVAS_GLOW = 0.24;
+const EASEL_PITCH = -0.38;
 /** The upright title and evening views, in heights of the strip above the panel: pixels for a slope of one, and where eye level falls. */
 const TITLE = { unit: 1.68, level: 0.25 };
 const EVENING = { unit: 2.2, level: 0.67 };
@@ -431,7 +432,14 @@ function setup(kit: Kit): Game {
   });
   spots.push({
     at: cabin.bowlAt, r: 0.17, reach: 2.4, label: () => (acorns >= POCKET ? 'Your pockets are full of acorns' : 'Take an acorn'),
-    act: () => { if (acorns < POCKET) { acorns += 1; hand.touch(); sound.play('nut'); } },
+    act: () => {
+      if (acorns >= POCKET) return;
+      acorns += 1;
+      hand.touch();
+      sound.play('nut');
+      const { x, y, z } = cabin.bowlAt;
+      glow.burst(x, y + 0.135, z, kit.reducedMotion ? 3 : 6, 0.28, 0.036, PIGMENTS[1].color);
+    },
   });
   spots.push({ at: squirrel.group.position.clone().setY(squirrel.group.position.y + 0.17), r: 0.24, reach: 2.7, label: () => (acorns > 0 ? 'Give the squirrel an acorn' : 'Say hello to the squirrel'), act: feed });
   spots.push({
@@ -534,6 +542,18 @@ function setup(kit: Kit): Game {
   };
   /** Where the easel shortcut ends. An upright view is narrow, so it stops a step back, where the whole canvas shows. */
   const easelZ = (): number => SPOT.z + (camera.aspect < 1 ? 0.35 : 0);
+  let portrait = camera.aspect < 1;
+  const resize = (): void => {
+    const wasPortrait = portrait;
+    portrait = camera.aspect < 1;
+    viewAngle();
+    if (mode !== 'play' || wasPortrait || !portrait || glide > 0) return;
+    // Adjust the settled shortcut pose once, without taking over if the player moved or looked away.
+    if (Math.hypot(player.x - SPOT.x, player.z - SPOT.z) < 0.001 && Math.abs(yaw) < 0.001 && Math.abs(pitch - EASEL_PITCH) < 0.001) {
+      player.z = easelZ();
+      camera.position.z = player.z;
+    }
+  };
 
   const toEasel = (): void => {
     if (glide > 0) return;
@@ -555,13 +575,13 @@ function setup(kit: Kit): Game {
       glide += dt / (blinkOut ? 0.6 : 0.85);
       if (blinkOut) {
         kit.renderer.toneMappingExposure = EXPOSURE * clamp(Math.abs(glide - 0.5) * 2.2 - 0.1, 0, 1);
-        if (was < 0.5 && glide >= 0.5) { player.set(SPOT.x, 0, easelZ()); yaw = 0; pitch = -0.38; eyeHeight = EYE; }
+        if (was < 0.5 && glide >= 0.5) { player.set(SPOT.x, 0, easelZ()); yaw = 0; pitch = EASEL_PITCH; eyeHeight = EYE; }
       } else {
         const k = smooth(0, 1, glide);
         player.x = mix(glideFrom.x, SPOT.x, k);
         player.z = mix(glideFrom.y, easelZ(), k);
         yaw = mix(glideFrom.z, 0, k);
-        pitch = mix(glideFrom.w, -0.38, k);
+        pitch = mix(glideFrom.w, EASEL_PITCH, k);
       }
       velocity.set(0, 0, 0);
       if (glide >= 1) { glide = 0; kit.renderer.toneMappingExposure = EXPOSURE; }
@@ -795,7 +815,7 @@ function setup(kit: Kit): Game {
     scene,
     camera,
     render: draw,
-    resize: viewAngle,
+    resize,
     start(options: RunOptions) {
       season = SEASONS.find((s) => s === options.season) ?? 'summer';
       length = DAYS[options.day] ?? DAYS.full;
@@ -1010,7 +1030,6 @@ function setup(kit: Kit): Game {
       live(dt, day);
 
       const hint = objective(day);
-      kit.hud.objective(hint.text);
       // A soft glint on the thing the suggestion is about.
       glint -= dt;
       if (glint < 0) {
@@ -1030,7 +1049,8 @@ function setup(kit: Kit): Game {
       kit.hud.counter('painted', 'Painted', String(painting.things.length));
       kit.hud.counter('acorns', 'Acorns', String(acorns));
       kit.hud.counter('petals', 'Petals', String(petals));
-      drawOverlay(kit, { brush, load, prompt, paintPrompt: canvasSpot !== null, device: input.device, aims: aims.list, calm: kit.reducedMotion, begun: painted() > 0, atEasel: glide === 0 && Math.hypot(player.x - SPOT.x, player.z - SPOT.z) < 0.7 && Math.cos(yaw) > 0.5 && pitch < 0 });
+      const promptInObjective = drawOverlay(kit, { brush, load, prompt, paintPrompt: canvasSpot !== null, device: input.device, aims: aims.list, calm: kit.reducedMotion, begun: painted() > 0, atEasel: glide === 0 && Math.hypot(player.x - SPOT.x, player.z - SPOT.z) < 0.7 && Math.cos(yaw) > 0.5 && pitch < 0 });
+      kit.hud.objective(promptInObjective ? prompt : hint.text);
 
       if (day >= 1) beginHang();
     },
