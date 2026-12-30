@@ -5,7 +5,19 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Kit } from '../platform/kit/types';
+
+/** Keeps a single dazzling glint from washing out the whole view once it is blurred into a glow. */
+const calmGlints = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vAt;\nvoid main() { vAt = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vAt;
+void main() {
+  vec3 c = texture2D(tDiffuse, vAt).rgb;
+  gl_FragColor = vec4(c.r == c.r && c.g == c.g && c.b == c.b ? clamp(c, 0.0, 7.0) : vec3(0.0), 1.0);
+}`,
+};
 
 /** A warm room with a bright window, as light for every surface. */
 export function surroundings(kit: Kit): THREE.Texture {
@@ -38,6 +50,7 @@ export function createDraw(kit: Kit, scene: THREE.Scene, camera: THREE.Perspecti
       const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 2 });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
+      composer.addPass(new ShaderPass(calmGlints));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.26, 0.6, 1.0));
       composer.addPass(new OutputPass());
     }

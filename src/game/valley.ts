@@ -26,7 +26,7 @@ export class Valley {
   private readonly sun: THREE.DirectionalLight;
   private readonly hemi: THREE.HemisphereLight;
   private readonly fog: THREE.FogExp2;
-  private readonly sky = { uTop: { value: new THREE.Color() }, uLow: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Color() } };
+  private readonly sky = { uTop: { value: new THREE.Color() }, uLow: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Color() }, uStars: { value: 0 } };
   private readonly ground: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly water: THREE.MeshStandardMaterial;
   private readonly waterRelief: THREE.CanvasTexture;
@@ -42,13 +42,16 @@ export class Valley {
       depthWrite: false,
       fog: false,
       vertexShader: 'varying vec3 vDir;\nvoid main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uGlow; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uGlow; uniform float uStars; varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
   float h = clamp(d.y, 0.0, 1.0);
   vec3 c = mix(uLow, uTop, pow(smoothstep(-0.02, 0.5, h), 0.7));
   float s = max(0.0, dot(d, uSun));
   c += uGlow * (pow(s, 6.0) * 0.22 + pow(s, 60.0) * 0.4 + smoothstep(0.9992, 0.9996, s) * 6.0);
+  vec3 g = d * 95.0;
+  float n = fract(sin(dot(floor(g), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  c += step(0.991, n) * smoothstep(0.42, 0.05, length(fract(g) - 0.5)) * uStars * (0.5 + 60.0 * (n - 0.991)) * smoothstep(0.08, 0.4, h);
   gl_FragColor = vec4(c, 1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
@@ -200,7 +203,7 @@ void main() {
   }
 
   /** Sets the light for a time of day, 0 morning to 1 dusk. */
-  setTime(t: number, clock: number, scene: THREE.Scene): void {
+  setTime(t: number, clock: number, scene: THREE.Scene, rain = 0, damp = 0): void {
     let i = 0;
     while (i < HOURS.length - 2 && t > HOURS[i + 1].at) i += 1;
     const from = HOURS[i];
@@ -215,6 +218,16 @@ void main() {
     blend(this.hemi.color, from.sky, to.sky);
     this.sun.intensity = mix(from.power, to.power, k);
     this.hemi.intensity = mix(from.fill, to.fill, k);
+    // A passing shower: the blue goes soft and grey, and the hills step back.
+    const grey = rain * 0.86;
+    this.sky.uTop.value.lerp(this.a.set(0x8496a6), grey);
+    this.sky.uLow.value.lerp(this.a.set(0xc6ced2), grey);
+    this.sky.uGlow.value.multiplyScalar(1 - grey * 0.8);
+    this.fog.color.lerp(this.a.set(0xb4bfc6), grey);
+    this.sun.intensity *= 1 - grey * 0.62;
+    this.fog.density = 0.0024 + (1 - smooth(0.02, 0.2, t)) * 0.0042 + rain * 0.0032;
+    this.ground.material.roughness = 0.97 - damp * 0.3;
+    this.sky.uStars.value = smooth(0.86, 1, t) * 1.5;
     scene.environmentIntensity = 0.55 * this.hemi.intensity;
     // From the east, over the cabin roof behind the painter, and down into the valley on the left.
     const az = mix(-0.12, Math.PI + 1.26, t);

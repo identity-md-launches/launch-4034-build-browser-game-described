@@ -3,34 +3,49 @@
 // valley outside the big window. Nothing can go wrong. The day ends at sunset
 // with your painting on the wall.
 //
-// This file is the day itself: walking, looking, what each thing in the room
-// does, and the evening. The room is in cabin.ts, the land in valley.ts, what
-// is painted in things.ts, painting.ts (on the canvas) and grove.ts (outside).
+// This file is the day itself: walking, looking, what each thing does, and the
+// evening. The room is in cabin.ts, the land in valley.ts, what is painted in
+// things.ts, painting.ts (on the canvas) and grove.ts (outside).
+//
+// How the day fits together: painted trees drop acorns, and an acorn can go to
+// the squirrel (who brings animals) or into the ground (where it becomes a
+// tree, outside and on the canvas). Painted flowers can be picked and ground
+// into petal paint, which glows at dusk. Painted clouds make the afternoon
+// shower fuller, and the shower makes the planted trees quicker and the flowers
+// bigger. A painted cabin has neighbors, who leave acorns. See aims.ts, garden.ts,
+// weather.ts and visitors.ts.
 import * as THREE from 'three';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
+import { Aims, hourName, type Hint, type Place, type Tally } from './aims';
 import { Bob, BOB_AT } from './bob';
 import { acornGeometry, buildCabin } from './cabin';
-import { Load, LOOKS, PIGMENTS, SEASONS, type Season } from './colour';
+import { Load, LOOKS, PETAL, PIGMENTS, SEASONS, type Season } from './colour';
 import { Friends, FRIENDS, Squirrel } from './critters';
 import { createDraw, surroundings } from './draw';
+import { Garden } from './garden';
 import { Glow } from './glow';
 import { Groves } from './grove';
 import { Hand } from './hand';
 import { clearOverlay, drawOverlay } from './overlay';
 import { Painting } from './painting';
-import { CANVAS_AT, CANVAS_H, CANVAS_TILT, CANVAS_W, EYE, footAt, keepIn, LAKE, lakeDepth, SPOT, WALL_AT, type Circle } from './place';
+import { CANVAS_AT, CANVAS_H, CANVAS_TILT, CANVAS_W, EYE, footAt, keepIn, LAKE, lakeDepth, SPOT, toCanvas, WALL_AT, type Circle } from './place';
 import { createSound } from './sound';
 import { makeSurfaces } from './textures';
-import { BRUSHES, KINDS, makeThing, PAGES, readRecipe, writeRecipe, type Kind } from './things';
+import { BRUSHES, KINDS, makeThing, naturalColor, PAGES, readRecipe, writeRecipe, type Kind, type Thing } from './things';
 import { clamp, mix, smooth } from './util';
 import { Valley } from './valley';
+import { Visitors } from './visitors';
+import { Weather } from './weather';
 import * as words from './words';
 
 type Mode = 'title' | 'play' | 'hang' | 'rest';
-interface Spot { at: THREE.Vector3; r: number; reach: number; label: () => string; act: () => void }
+interface Spot { at: THREE.Vector3; r: number; reach: number; label: () => string; act: () => void; thing?: Thing }
 
-const DAYS: Record<string, number> = { full: 300, short: 180, long: 480 };
+/** Seconds of daylight. Hanging the painting adds nine more, so every day is between five and eight minutes. */
+const DAYS: Record<string, number> = { full: 351, long: 465 };
 const POCKET = 5;
+const PETALS = 6;
+const REGROW = 45;
 const HANG_SECONDS = 9;
 const NUT_SIZE = 3.4;
 const EXPOSURE = 1.25;
@@ -52,7 +67,11 @@ function setup(kit: Kit): Game {
   const friends = new Friends(tex);
   const glow = new Glow(kit.quality === 'low' ? 160 : 420, tex.glow);
   const hand = new Hand(tex);
-  scene.add(valley.group, groves.group, cabin.group, bob.root, squirrel.group, friends.group, glow.points, hand.group);
+  const garden = new Garden(tex);
+  const weather = new Weather(kit, tex);
+  const visitors = new Visitors(tex);
+  const aims = new Aims();
+  scene.add(valley.group, groves.group, cabin.group, bob.root, squirrel.group, friends.group, glow.points, hand.group, garden.group, weather.group, visitors.group);
   const sound = createSound(kit);
   const draw = createDraw(kit, scene, camera);
 
@@ -82,10 +101,10 @@ function setup(kit: Kit): Game {
   let eyeHeight = EYE;
   let mode: Mode = 'title';
   let season: Season = 'summer';
-  let length = 300;
+  let length = DAYS.full;
   let elapsed = 0;
   let clock = 0;
-  let evening = false;
+  let lamp = false;
   let hang = 0;
   let stoke = 0;
   let walked = 0;
@@ -106,6 +125,24 @@ function setup(kit: Kit): Game {
   let outside = 0;
   let swapped = false;
   let aimed = false; // over the canvas on the last frame
+  let petals = 0;
+  let ground = 0;
+  let planted = 0;
+  let shining = 0;
+  let visits = 0;
+  let onLake = 0;
+  let rainbows = 0;
+  let bowSeen = 0;
+  let rained = false;
+  let geese = false;
+  let flick = 0;
+  let glint = 0;
+  let shownHour = '';
+  const petalSum = new THREE.Color(0, 0, 0);
+  /** Planted trees still growing: the sapling on the canvas, and the tree it will be. */
+  const saplings: Array<{ tree: Thing; drawn: Thing | null; nut: number; grown: boolean }> = [];
+  /** Flowers, cabins and lanterns outside. */
+  const wild: Spot[] = [];
   const made: Record<Kind, number> = { fir: 0, leaf: 0, cloud: 0, mountain: 0, cabin: 0, flower: 0 };
 
   let quiet = 0; // seconds since Bob last spoke
@@ -124,10 +161,12 @@ function setup(kit: Kit): Game {
   const scratch = new THREE.Vector3();
   const other = new THREE.Vector3();
   const hit = new THREE.Vector3();
+  const dig = new THREE.Vector3();
   const boardUp = new THREE.Vector3(0, Math.cos(CANVAS_TILT), -Math.sin(CANVAS_TILT));
   const boardOut = new THREE.Vector3(0, Math.sin(CANVAS_TILT), Math.cos(CANVAS_TILT));
   const buffer = new THREE.Vector2();
   const looker = new THREE.Object3D();
+  const other2 = new THREE.Color();
 
   const pick = (list: string[]): string => {
     const fresh = list.filter((l) => !said.has(l));
@@ -195,12 +234,101 @@ function setup(kit: Kit): Game {
     lying.push({ x, z, age: tree ? 0 : 9, tree });
   };
 
+  /** Can the player walk up to it? */
+  const nearby = (t: Thing): boolean => !t.island && t.pos.z > -102 && Math.abs(t.pos.x) < 41;
+  const flowerSpot = (t: Thing): Spot => {
+    let ready = 0;
+    return {
+      at: t.pos.clone().setY(t.pos.y + 0.15), r: t.size * 0.9 + 0.2, reach: t.size + 1.9, thing: t,
+      label: () => (elapsed < ready ? '' : petals >= PETALS ? 'Your pockets are full of petals' : 'Pick some petals'),
+      act: () => {
+        if (elapsed < ready || petals >= PETALS) return;
+        ready = elapsed + REGROW;
+        petals += 1;
+        score += 10;
+        petalSum.add(t.color);
+        hand.touch();
+        sound.play('petal');
+        glow.burst(t.pos.x, t.pos.y + 0.4, t.pos.z, kit.reducedMotion ? 6 : 14, 0.9, 0.09, t.color);
+        maybe(words.PICKED, said.has(words.PICKED) ? 30 : -1);
+      },
+    };
+  };
+  const cabinSpot = (t: Thing): Spot => {
+    let ready = 0;
+    let known = false;
+    return {
+      at: t.pos.clone().setY(t.pos.y + t.size * 0.4), r: t.size * 0.42, reach: t.size * 0.56 + 2.8, thing: t,
+      label: () => (elapsed < ready ? '' : 'Knock on the door'),
+      act: () => {
+        if (elapsed < ready) return;
+        ready = elapsed + REGROW;
+        hand.touch();
+        sound.play('knock');
+        // The window flares and the chimney puffs: somebody is home.
+        glow.burst(t.pos.x + t.size * 0.16, t.pos.y + t.size * 0.32, t.pos.z + t.size * 0.42, kit.reducedMotion ? 5 : 12, 0.5, 0.2, PIGMENTS[1].color);
+        for (let i = 0; i < 8; i += 1) glow.emit(t.pos.x + t.size * 0.28, t.pos.y + t.size * 1.2, t.pos.z, 0.2, 0.6 + i * 0.1, 0, 4, t.size * 0.28, 0.3, 0.28, 0.26, 0.05);
+        const dx = player.x - t.pos.x;
+        const dz = player.z - t.pos.z;
+        const d = Math.max(0.1, Math.hypot(dx, dz));
+        // Two acorns on the step, between the door and the player.
+        const step = t.size * 0.62 + 0.4;
+        for (const s of [-1, 1]) lying.push({ x: t.pos.x + (dx / d) * step + (dz / d) * s * 0.4, z: t.pos.z + (dz / d) * step - (dx / d) * s * 0.4, age: 1.4, tree: false });
+        if (lying.length > 24) lying.splice(0, lying.length - 24);
+        if (!known) { known = true; visits += 1; score += 30; }
+        speak(pick(words.KNOCKED));
+      },
+    };
+  };
+  garden.lanterns.forEach((l) => {
+    wild.push({
+      at: l.at, r: 0.3, reach: 2.9, label: () => (l.lit ? '' : 'Light the lantern'),
+      act: () => {
+        if (l.lit) return;
+        l.lit = true;
+        score += 10;
+        hand.touch();
+        sound.play('lamp');
+        glow.burst(l.at.x, l.at.y, l.at.z, kit.reducedMotion ? 6 : 16, 0.8, 0.09, PIGMENTS[1].color);
+        if (garden.lit === 4) speak(words.LANTERNS); else maybe(words.LANTERN, said.has(words.LANTERN) ? 40 : 1);
+      },
+    });
+  });
+
+  /** An acorn goes in the ground, and a tree starts, in the color on the brush. */
+  const plant = (at: THREE.Vector3): void => {
+    acorns -= 1;
+    planted += 1;
+    score += 30;
+    seed += 1;
+    const color = load.empty ? naturalColor('leaf', season, (seed * 0.37) % 1) : load.color.clone();
+    const on = toCanvas(at);
+    const tree: Thing = { kind: 'leaf', u: on.u, v: on.v, seed, color, mixed: !load.empty, pos: at.clone(), size: 4 + (seed % 5) * 0.35, distance: Math.hypot(at.x - SPOT.x, at.z - SPOT.z), island: false, mist: false, shine: load.shines };
+    groves.plant(tree);
+    // If it stands in view of the window, it is on the canvas too.
+    const seen = on.u > 0.01 && on.u < 0.99 && on.v > 0.05 && on.v < 1.04;
+    const drawn = seen ? { ...tree, pos: tree.pos, color: tree.color, size: tree.size * 0.22 } : null;
+    if (drawn) painting.dab(drawn);
+    saplings.push({ tree, drawn, nut: 20, grown: false });
+    hand.dab();
+    hand.touch();
+    sound.play('plant');
+    glow.burst(at.x, at.y + 0.3, at.z, kit.reducedMotion ? 6 : 18, 1.1, 0.1, color);
+    maybe(planted === 1 ? words.PLANTED[0] : pick(words.PLANTED), planted === 1 ? -4 : 5);
+  };
+
   const dab = (u: number, v: number): void => {
     const info = BRUSHES[brush];
     seed += 1;
     const thing = makeThing(info.kind, u, v, seed, load.empty ? null : load.color, season);
+    thing.shine = load.shines;
     painting.dab(thing);
-    groves.add(thing, false);
+    const gone = groves.add(thing, false);
+    if (gone) { const at = wild.findIndex((s) => s.thing === gone); if (at >= 0) wild.splice(at, 1); }
+    if (thing.kind === 'flower' && nearby(thing)) wild.push(flowerSpot(thing));
+    if (thing.kind === 'cabin' && nearby(thing)) wild.push(cabinSpot(thing));
+    if (thing.island) onLake += 1;
+    if (thing.shine) { shining += 1; if (shining === 1) maybe(words.SHONE, -4); }
     made[info.kind] += 1;
     const first = made[info.kind] === 1;
     score += first ? 60 : 10;
@@ -222,7 +350,7 @@ function setup(kit: Kit): Game {
   };
 
   const feed = (): void => {
-    if (acorns < 1) { sound.play('feed'); kit.hud.say('The squirrel looks at your pockets. There is a bowl of acorns by the door.', 5); return; }
+    if (acorns < 1) { sound.play('feed'); kit.hud.say('The squirrel looks at your pockets. There is a bowl of acorns by the door.', 5); hand.touch(); quiet = -5; return; }
     acorns -= 1;
     fed += 1;
     score += 25;
@@ -284,6 +412,36 @@ function setup(kit: Kit): Game {
   });
   spots.push({ at: squirrel.group.position.clone().setY(squirrel.group.position.y + 0.17), r: 0.24, reach: 2.7, label: () => (acorns > 0 ? 'Give the squirrel an acorn' : 'Say hello to the squirrel'), act: feed });
   spots.push({
+    at: cabin.mortarAt, r: 0.12, reach: 2.4, label: () => (petals > 0 ? 'Grind the petals into paint' : 'Look in the mortar'),
+    act: () => {
+      hand.touch();
+      if (petals < 1) { sound.play('flick'); speak(words.NO_PETALS); return; }
+      load.petal.copy(petalSum).multiplyScalar(1 / petals).lerp(new THREE.Color(0xffffff), 0.08);
+      petals = 0;
+      petalSum.setRGB(0, 0, 0);
+      ground += 1;
+      score += 40;
+      cabin.grind();
+      cabin.petals(null, load.petal);
+      sound.play('grind');
+      glow.burst(cabin.mortarAt.x, cabin.mortarAt.y + 0.08, cabin.mortarAt.z, kit.reducedMotion ? 6 : 18, 0.45, 0.03, load.petal);
+      speak(ground === 1 ? words.GROUND[0] : pick(words.GROUND));
+    },
+  });
+  spots.push({
+    at: cabin.jarAt, r: 0.045, reach: 2.3, label: () => (ground > 0 ? (load.empty ? 'Load the petal paint' : 'Mix in petal paint') : 'Look in the empty jar'),
+    act: () => {
+      hand.touch();
+      if (ground < 1) { sound.play('flick'); speak(words.NO_PAINT); return; }
+      const was = load.count;
+      load.add(PETAL);
+      cabin.smear(load);
+      sound.play('mix', 0.9);
+      glow.burst(cabin.jarAt.x, cabin.jarAt.y + 0.05, cabin.jarAt.z, 8, 0.25, 0.02, load.petal);
+      if (load.count >= 2 && load.count > was) { mixes += 1; score += 5; }
+    },
+  });
+  spots.push({
     at: cabin.fireAt, r: 0.42, reach: 2.6, label: () => (stoke > 0.3 ? '' : 'Put a log on the fire'),
     act: () => {
       if (stoke > 0.3) return;
@@ -294,8 +452,8 @@ function setup(kit: Kit): Game {
     },
   });
   spots.push({
-    at: cabin.lampAt, r: 0.15, reach: 2.6, label: () => (evening || elapsed / length > 0.93 ? '' : 'Light the lamp and let the evening come'),
-    act: () => { if (evening || elapsed / length > 0.93) return; evening = true; sound.play('lamp'); speak(words.LAMP); },
+    at: cabin.lampAt, r: 0.15, reach: 2.6, label: () => (lamp ? 'Turn the lamp down' : 'Light the lamp'),
+    act: () => { lamp = !lamp; hand.touch(); sound.play('lamp'); if (lamp) maybe(words.LAMP, 1); },
   });
   spots.push({ at: new THREE.Vector3(BOB_AT.x, 1.5, BOB_AT.z), r: 0.34, reach: 2.9, label: () => (bob.speaking ? '' : 'Say hello to Bob'), act: () => { if (!bob.speaking) { bob.smile(); speak(pick(words.CHAT)); } } });
 
@@ -316,7 +474,7 @@ function setup(kit: Kit): Game {
   const aimSpot = (): Spot | null => {
     let best: Spot | null = null;
     let least = 0.05;
-    for (const s of spots) {
+    for (const s of player.z < -6.6 ? wild : spots) {
       scratch.copy(s.at).sub(camera.position);
       const d = scratch.length();
       if (d > s.reach + 0.3 || Math.hypot(scratch.x, scratch.z) > s.reach) continue;
@@ -342,7 +500,7 @@ function setup(kit: Kit): Game {
     glideFrom.set(player.x, player.z, yaw, pitch);
   };
 
-  const solids = (): Circle[] => (player.z > -4.2 ? [...cabin.solids, { x: BOB_AT.x, z: BOB_AT.z, r: 0.34 }, { x: -4.2, z: -3.3, r: 0.5 }] : groves.solids(player));
+  const solids = (): Circle[] => (player.z > -4.2 ? [...cabin.solids, { x: BOB_AT.x, z: BOB_AT.z, r: 0.34 }, { x: -4.2, z: -3.3, r: 0.5 }] : [...garden.solids, ...groves.solids(player)]);
 
   const walk = (dt: number, input: InputState): void => {
     if (glide > 0) {
@@ -378,27 +536,58 @@ function setup(kit: Kit): Game {
     if (stepIn < 0) { stepIn = out ? 0.95 : 0.72; sound.play(player.z < -6.4 ? 'grass' : 'step'); }
   };
 
-  const objective = (day: number): string => {
-    if (evening || day > 0.93) return 'Watch the sun go down';
-    if (painted() === 0) return Math.hypot(player.x - SPOT.x, player.z - SPOT.z) > 1.1 ? 'Walk up to your easel' : 'Dab a tree on the canvas';
-    if (!swapped) return 'Try another brush';
-    if (load.empty && mixes === 0) return 'Load some paint from the palette';
-    if (mixes === 0) return 'Mix in a second color';
-    if (washes === 0) return 'Wash the brush when you like';
-    if (fed === 0) return acorns > 0 ? 'Feed the squirrel on the sill' : 'Find an acorn for the squirrel';
-    if (outside < 6) return 'Walk out into your painting';
-    return 'Paint whatever you like';
+  const tally = (): Tally => ({
+    kinds: KINDS.reduce((n, k) => n + (made[k] > 0 ? 1 : 0), 0), fed, friends: friends.many, planted, ground,
+    lanterns: garden.lit, mixes, shining, visits, rainbows, onLake,
+  });
+  /** One suggestion: the first steps of the morning, then the next step toward an open aim. */
+  const objective = (day: number): Hint => {
+    if (day > 0.95) return { text: 'Watch the sun go down', at: '' };
+    const out = player.z < -4;
+    if (painted() === 0 && !out && day < 0.5) return { text: Math.hypot(player.x - SPOT.x, player.z - SPOT.z) > 1.1 ? 'Walk up to your easel' : 'Dab a tree on the canvas', at: '' };
+    if (!out && day < 0.3 && painted() > 0) {
+      if (!swapped) return { text: 'Try another brush', at: '' };
+      if (load.empty && mixes === 0) return ground > 0 ? { text: 'Try the petal paint in the jar', at: 'jar' } : { text: 'Load some paint from the palette', at: 'palette' };
+      if (mixes === 0 && painted() < 12 && !load.shines) return { text: 'Mix in a second color', at: 'palette' };
+    }
+    return aims.hint({
+      acorns, petals, petalPaint: ground > 0, shines: load.shines, outside: player.z < -6, day, rainbow: weather.bow > 0.35 && rainbows === 0,
+      flowersOut: groves.flowers.some(nearby), cabinsOut: groves.cabins.some(nearby),
+    });
   };
+
+  /** Where a hint points, or null. Flowers, cabins and lanterns are the nearest one that is ready. */
+  const placeOf = (at: Place): THREE.Vector3 | null => {
+    if (at === 'bowl') return cabin.bowlAt;
+    if (at === 'sill') return cabin.sillAt;
+    if (at === 'mortar') return cabin.mortarAt;
+    if (at === 'jar') return cabin.jarAt;
+    if (at === 'palette') return cabin.pigments[(Math.floor(clock) * 3) % cabin.pigments.length];
+    if (at === '') return null;
+    let best: THREE.Vector3 | null = null;
+    let least = 120;
+    for (const s of wild) {
+      if ((s.thing ? s.thing.kind : 'lantern') !== at || !s.label()) continue;
+      const d = Math.hypot(s.at.x - player.x, s.at.z - player.z);
+      if (d < least) { least = d; best = s.at; }
+    }
+    return best;
+  };
+  const showPetals = (): void => cabin.petals(petals > 0 ? other2.copy(petalSum).multiplyScalar(1 / petals) : null, ground > 0 ? load.petal : null);
 
   /** Everything that lives whether or not a day is being played. */
   const live = (dt: number, day: number): void => {
     clock += dt;
     const calm = kit.reducedMotion;
-    valley.setTime(day, clock, scene);
+    kit.renderer.getDrawingBufferSize(buffer);
+    weather.update(dt, day, made.cloud, camera, buffer.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), calm);
+    valley.setTime(day, clock, scene, weather.rain, weather.damp);
     const dusk = valley.light.dusk;
     stoke = Math.max(0, stoke - dt * 0.12);
-    cabin.update(dt, clock, dusk, evening ? 1 : 0, stoke, calm);
-    groves.update(dt, clock, calm, dusk, valley.light.cloud);
+    cabin.update(dt, clock, dusk, lamp ? 1 : 0, stoke, calm);
+    groves.update(dt, clock, calm, dusk, valley.light.cloud, weather.rain, weather.damp);
+    garden.update(dt, clock, dusk, camera.position, calm);
+    visitors.update(dt, clock, day, weather.rain, season === 'winter', groves.flowers, calm);
     painting.update(dt);
     bob.update(dt, clock, day, camera.position, calm);
     squirrel.update(dt, clock, camera.position, calm);
@@ -406,14 +595,19 @@ function setup(kit: Kit): Game {
     // Dust in the window light by day, fireflies over the grass at dusk.
     if (!calm && dusk < 0.7 && Math.random() < dt * 7) glow.emit(-2.5 + Math.random() * 5, 0.6 + Math.random() * 2, -3.6 + Math.random() * 4, 0.03, 0.02, 0.03, 6, 0.012, 0.8, 0.7, 0.5);
     if (dusk > 0.3 && Math.random() < dt * 9 * dusk) glow.emit((Math.random() - 0.5) * 22, -0.3 + Math.random() * 1.6, -8 - Math.random() * 16, (Math.random() - 0.5) * 0.5, 0.1, (Math.random() - 0.5) * 0.5, 4, 0.1, 1.3, 1.2, 0.35);
+    // They gather where a lantern is lit, and petal paint gives off a light of its own.
+    if (dusk > 0.2) for (const l of garden.lanterns) if (l.lit && Math.random() < dt * 2.5) glow.emit(l.at.x + (Math.random() - 0.5) * 2.4, l.at.y - 0.6 + Math.random(), l.at.z + (Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 0.3, 0.05, (Math.random() - 0.5) * 0.3, 4, 0.08, 1.4, 1.1, 0.35);
+    if (shining > 0) for (const t of groves.shining) if (Math.random() < dt * (0.25 + dusk * 1.6)) {
+      const wide = t.size * (t.kind === 'mountain' ? 0.25 : 0.4);
+      glow.emit(t.pos.x + (Math.random() - 0.5) * 2 * wide, (t.kind === 'mountain' ? t.pos.y * 0.7 : t.pos.y) + Math.random() * t.size * (t.kind === 'mountain' ? 0.25 : 0.9), t.pos.z + wide * 0.6, 0, 0.15, 0, 3, 0.07 + t.distance * 0.005, 0.5 + t.color.r, 0.45 + t.color.g, 0.35 + t.color.b);
+    }
     if (Math.random() < dt * 3) for (const c of groves.cabins) if (Math.random() < 0.4) glow.emit(c.pos.x + c.size * 0.28, c.pos.y + c.size * 1.2, c.pos.z, 0.2, 0.5, 0, 5, c.size * 0.3, 0.22, 0.22, 0.24, 0.06);
-    kit.renderer.getDrawingBufferSize(buffer);
     glow.update(dt, buffer.y, camera.fov);
     sound.update(dt, {
       outside: mode === 'play' ? smooth(-3, -7, camera.position.z) : 0,
       fire: 1 - smooth(1.5, 9, camera.position.distanceTo(cabin.fireAt)),
       lake: 1 - smooth(8, 34, Math.hypot(camera.position.x - LAKE.x, camera.position.z - LAKE.z)),
-      dusk, talking: bob.speaking, painted: clamp(painted() / 40, 0, 1),
+      dusk, talking: bob.speaking, painted: clamp(painted() / 40, 0, 1), rain: weather.rain,
     });
   };
 
@@ -442,6 +636,8 @@ function setup(kit: Kit): Game {
   const beginHang = (): void => {
     mode = 'hang';
     hang = 0;
+    lamp = true;
+    garden.mark(null, 0, true);
     painting.finish();
     hand.group.visible = false;
     kit.hud.crosshair(false);
@@ -458,20 +654,18 @@ function setup(kit: Kit): Game {
     keepPainting();
     mode = 'rest';
     const n = painted();
-    let most: Kind = 'fir';
-    for (const k of KINDS) if (made[k] > made[most]) most = k;
-    const favourite = BRUSHES[KINDS.indexOf(most)].paints;
     const things = n === 1 ? '1 thing' : `${n} things`;
+    const met = aims.met;
     kit.end({
       won: true,
       title: n > 0 ? 'Your painting is on the wall' : 'A quiet day by the window',
       reason: n > 0 ? 'The sun is down, the lamp is lit, and everything you painted is still standing out there in the valley.' : 'The sun is down and the lamp is lit. The valley will be there whenever you feel like painting it.',
       results: [
         { label: 'Painted', value: n > 0 ? things : 'Open sky' },
-        ...(n > 0 ? [{ label: 'Most of all', value: favourite }] : []),
-        { label: 'Colors mixed', value: String(mixes) },
-        { label: 'Acorns shared', value: String(fed) },
-        { label: 'Friends in the valley', value: String(friends.many) },
+        { label: 'Small aims', value: `${met} of ${aims.list.length}` },
+        { label: 'Trees planted', value: String(planted) },
+        { label: 'Animals that came', value: String(friends.many) },
+        { label: 'Glowing at dusk', value: String(shining) },
         { label: 'Paintings so far', value: String(daysPainted()) },
       ],
     });
@@ -495,6 +689,11 @@ function setup(kit: Kit): Game {
     squirrel.reset();
     bob.begin(season);
     lying.length = 0;
+    saplings.length = 0;
+    wild.length = garden.lanterns.length;
+    garden.begin();
+    weather.begin(season);
+    cabin.petals(null, null);
     easelBoard();
   };
 
@@ -513,12 +712,12 @@ function setup(kit: Kit): Game {
     resize: viewAngle,
     start(options: RunOptions) {
       season = SEASONS.find((s) => s === options.season) ?? 'summer';
-      length = DAYS[options.day] ?? 300;
+      length = DAYS[options.day] ?? DAYS.full;
       hangGallery();
       blank();
       mode = 'play';
       elapsed = 0;
-      evening = false;
+      lamp = false;
       hang = 0;
       stoke = 0;
       walked = 0;
@@ -535,6 +734,19 @@ function setup(kit: Kit): Game {
       washes = 0;
       outside = 0;
       swapped = false;
+      petals = 0;
+      petalSum.setRGB(0, 0, 0);
+      ground = 0;
+      planted = 0;
+      shining = 0;
+      visits = 0;
+      onLake = 0;
+      rainbows = 0;
+      bowSeen = 0;
+      rained = false;
+      geese = false;
+      shownHour = '';
+      aims.begin(daysPainted());
       for (const k of KINDS) made[k] = 0;
       for (const [x, z] of [[3.1, -9.4], [5.6, -12.5], [1.6, -15]]) dropNut(x, z, false);
       player.set(1.5, 0, 1.9);
@@ -569,8 +781,7 @@ function setup(kit: Kit): Game {
         return;
       }
 
-      // Time. Lighting the lamp lets the rest of the day go by in a few breaths.
-      elapsed = Math.min(length, elapsed + dt * (evening ? Math.max(1, length / 14) : 1));
+      elapsed = Math.min(length, elapsed + dt);
       const day = elapsed / length;
       quiet += dt;
       sinceDab += dt;
@@ -597,14 +808,68 @@ function setup(kit: Kit): Game {
       aimed = canvasSpot !== null;
       const spot = canvasSpot ? null : aimSpot();
       let prompt = '';
+      const wants = input.pressed('primary') || input.pressed('use');
+      flick = Math.max(0, flick - dt);
+      const soil = canvasSpot || spot?.label() || acorns < 1 || player.z > -6.9 ? null : garden.soil(camera.position, forward, dig, saplings.map((s) => s.tree.pos));
+      garden.mark(soil, clock, kit.reducedMotion);
       if (canvasSpot) {
         prompt = painted() < 3 ? `Dab ${BRUSHES[brush].paints.toLowerCase()} here` : '';
         const fresh = input.pressed('primary') || input.pressed('use'); // E does the same, for those who reach for it
         const drag = (input.held('primary') || input.held('use')) && sinceDab > 0.26 && Math.hypot((canvasSpot.u - lastU) * 1.5, canvasSpot.v - lastV) > 0.06;
         if (fresh || drag) dab(canvasSpot.u, canvasSpot.v);
-      } else if (spot) {
+      } else if (soil) {
+        prompt = 'Plant an acorn here';
+        if (wants) plant(soil);
+      } else if (spot?.label()) {
         prompt = spot.label();
-        if (input.pressed('primary') || input.pressed('use')) spot.act();
+        if (wants) { spot.act(); showPetals(); }
+      } else if (wants && flick === 0) {
+        // Nothing in reach: a flick of the brush, and a few specks of what is on it.
+        flick = 0.25;
+        hand.touch();
+        sound.play('flick');
+        const at = scratch.copy(camera.position).addScaledVector(forward, 0.8);
+        for (let i = 0; i < 7; i += 1) {
+          const [a, b, c] = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5];
+          glow.emit(at.x + a * 0.1, at.y - 0.06, at.z + b * 0.1, forward.x * 1.2 + a * 0.7, 0.55 + c * 0.5, forward.z * 1.2 + b * 0.7, 0.8, 0.022, load.color.r, load.color.g, load.color.b, -1.4);
+        }
+      }
+
+      // Planted trees come up as the hours pass, on the canvas as well, and in time drop acorns of their own.
+      if (saplings.length > 0) {
+        const full = groves.full;
+        for (const s of saplings) {
+          if (!s.grown && full.includes(s.tree)) {
+            s.grown = true;
+            groves.ground(s.tree);
+            if (s.drawn) painting.dab(s.tree, s.drawn);
+            sound.play('grown');
+            glow.burst(s.tree.pos.x, s.tree.pos.y + s.tree.size * 0.6, s.tree.pos.z, kit.reducedMotion ? 6 : 20, 1.8, 0.2, s.tree.color);
+            maybe(words.GROWN, said.has(words.GROWN) ? 40 : 1);
+          }
+          if (!s.grown) continue;
+          s.nut -= dt;
+          if (s.nut < 0) { s.nut = 35; if (lying.length < 14) dropNut(s.tree.pos.x + Math.sin(elapsed) * 1.5, s.tree.pos.z + 1 + Math.cos(elapsed) * 0.8, true); }
+        }
+      }
+
+      // The rainbow counts once it has been looked at.
+      if (weather.bow > 0.35 && player.z < 1) {
+        scratch.copy(weather.bowAt).sub(camera.position).normalize();
+        bowSeen = forward.dot(scratch) > 0.86 && !canvasSpot ? bowSeen + dt : 0;
+        if (rainbows === 0 && bowSeen > 0.7) { rainbows = 1; score += 40; sound.play('bow'); speak(words.BOW); }
+      }
+
+      const met = aims.update(dt, tally());
+      if (met) {
+        score += 100;
+        sound.play('aim');
+        const at = scratch.copy(camera.position).addScaledVector(forward, 1.1);
+        for (let i = 0; i < (kit.reducedMotion ? 6 : 18); i += 1) {
+          const x = Math.cos(i * 0.35);
+          const z = Math.sin(i * 0.35);
+          glow.emit(at.x + x * 0.25, at.y - 0.3, at.z + z * 0.25, x * 0.35, 0.5 + Math.random() * 0.4, z * 0.35, 1.3, 0.025, 1.4, 1, 0.4);
+        }
       }
 
       // Acorns are picked up by walking over them.
@@ -626,18 +891,41 @@ function setup(kit: Kit): Game {
       layNuts();
 
       // Bob, now and then.
-      if (day > 0.66 && !said.has(words.AFTERNOON)) maybe(words.AFTERNOON, 3);
-      else if (day > 0.9 && !evening && !said.has(words.DUSK)) maybe(words.DUSK, 1);
+      if (!rained && weather.rain > 0.2) { rained = true; maybe(season === 'winter' ? words.SNOW : words.RAIN, -2); }
+      if (!geese && day > 0.79) { geese = true; sound.play('geese'); }
+      if (day > 0.72 && day < 0.9 && !said.has(words.AFTERNOON)) maybe(words.AFTERNOON, 3);
+      else if (day > 0.92 && !said.has(words.DUSK)) maybe(words.DUSK, 1);
+      else if (day > 0.05 && day < 0.14 && !said.has(words.MIST)) maybe(words.MIST, 6);
+      else if (day > 0.4 && day < 0.44 && season !== 'winter' && !said.has(words.MIDDAY)) maybe(words.MIDDAY, 2);
+      else if (day > 0.75 && day < 0.88 && garden.lit < 4 && !said.has(words.LANTERN_TIME)) maybe(words.LANTERN_TIME, 3);
+      else if (day > 0.8 && day < 0.88 && !said.has(words.GEESE)) maybe(words.GEESE, 4);
       else if (quiet > nextIdle) { speak(pick(words.IDLE)); nextIdle = 24 + Math.random() * 16; }
 
       hand.update(dt, camera, canvasSpot ? hit.addScaledVector(boardOut, 0.004) : null, load, clock, Math.min(1, speed / 2.5), kit.reducedMotion);
       live(dt, day);
 
-      kit.hud.objective(objective(day));
-      kit.hud.meter('day', 'Daylight', 1 - day);
+      const hint = objective(day);
+      kit.hud.objective(hint.text);
+      // A soft glint on the thing the suggestion is about.
+      glint -= dt;
+      if (glint < 0) {
+        glint = 0.4;
+        const at = placeOf(hint.at);
+        if (at) {
+          const far = Math.min(20, at.distanceTo(camera.position));
+          const size = 0.012 + far * 0.012;
+          glow.emit(at.x + (Math.random() - 0.5) * 0.09 * far * 0.5, at.y + 0.03 + Math.random() * 0.04 * far, at.z + (Math.random() - 0.5) * 0.09 * far * 0.5, 0, 0.05 + far * 0.02, 0, 1.6, size, 1.5, 1.15, 0.5);
+        }
+      }
+      // The meter carries the hour's name and fills as the sun goes over.
+      const hour = hourName(day);
+      if (hour !== shownHour) { kit.hud.meter('day', hour, null); shownHour = hour; }
+      kit.hud.meter('day', hour, day);
+      kit.hud.counter('aims', 'Aims', `${aims.met}/${aims.list.length}`);
       kit.hud.counter('painted', 'Painted', String(painted()));
       kit.hud.counter('acorns', 'Acorns', String(acorns));
-      drawOverlay(kit, { brush, load, prompt, paintPrompt: canvasSpot !== null, device: input.device });
+      kit.hud.counter('petals', 'Petals', String(petals));
+      drawOverlay(kit, { brush, load, prompt, paintPrompt: canvasSpot !== null, device: input.device, aims: aims.list, calm: kit.reducedMotion, atEasel: painted() > 0 && glide === 0 && Math.hypot(player.x - SPOT.x, player.z - SPOT.z) < 0.7 && Math.cos(yaw) > 0.5 && pitch < 0 });
 
       if (day >= 1) beginHang();
     },
@@ -666,6 +954,8 @@ function setup(kit: Kit): Game {
         stats: {
           painted: painted(), firs: made.fir, leafyTrees: made.leaf, clouds: made.cloud, mountains: made.mountain, cabins: made.cabin, flowers: made.flower,
           brush, paintsOnBrush: load.count, colorsMixed: mixes, washes, acornsCarried: acorns, acornsFound: found, squirrelFed: fed, friends: friends.many,
+          petals, petalPaintMade: ground, thingsGlowing: shining, acornsPlanted: planted, treesGrown: saplings.filter((s) => s.grown).length, cabinsVisited: visits, lanternsLit: garden.lit, rainbowsSeen: rainbows,
+          aimsMet: aims.met, aims: aims.list.length, hour: Math.round(6 + (elapsed / length) * 14), rain: Math.round(weather.rain * 100),
           metresWalked: Math.round(walked), secondsOutside: Math.round(outside),
         },
       };
@@ -677,12 +967,12 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Happy Little Trees',
   tagline: 'Paint a valley with Bob Ross',
-  briefing: 'Dab trees, clouds and mountains on your canvas, and they appear outside the big window. There are no mistakes. At sunset your painting goes up on the wall.',
+  briefing: 'Dab trees, clouds and mountains on your canvas, and they appear outside the big window. There are no mistakes. Plant acorns, make paint from petals, and at sunset your painting goes up on the wall.',
   theme: { accent: '#f2b84b', ink: '#fbf4e4', surface: '#2a1c12' },
   actions: { primary: 'Paint or use', secondary: 'Brush', jump: 'Easel' },
   options: [
     { id: 'season', label: 'Season', choices: [{ id: 'summer', label: 'Summer' }, { id: 'autumn', label: 'Fall' }, { id: 'winter', label: 'Winter' }] },
-    { id: 'day', label: 'Day', choices: [{ id: 'full', label: '5 min' }, { id: 'short', label: '3 min' }, { id: 'long', label: '8 min' }] },
+    { id: 'day', label: 'Day', choices: [{ id: 'full', label: '6 minutes' }, { id: 'long', label: '8 minutes' }] },
   ],
   setup,
 };

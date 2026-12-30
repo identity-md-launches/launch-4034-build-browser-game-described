@@ -18,12 +18,20 @@ export const PIGMENTS: Pigment[] = [
   pigment('Van Dyke brown', 0x5b3a22),
 ];
 
+/** The number of the petal paint on the brush, after the eight on the palette. */
+export const PETAL = PIGMENTS.length;
+
 /** What is on the brush: each paint and how much of it. */
 export class Load {
-  readonly amounts = PIGMENTS.map(() => 0);
+  readonly amounts = [...PIGMENTS.map(() => 0), 0];
+  /** The color of today's petal paint. */
+  readonly petal = new THREE.Color(0xffffff);
   readonly color = new THREE.Color(0xe9dfc8);
   get empty(): boolean { return this.count === 0; }
   get count(): number { return this.amounts.filter((a) => a > 0.05).length; }
+
+  /** Petal paint on the brush makes whatever is painted shine. */
+  get shines(): boolean { return this.amounts[PETAL] > 0.05; }
 
   add(index: number): void {
     const total = this.amounts.reduce((a, b) => a + b, 0);
@@ -45,7 +53,7 @@ export class Load {
     let g = 0;
     let b = 0;
     this.amounts.forEach((amount, i) => {
-      const c = PIGMENTS[i].color;
+      const c = i === PETAL ? this.petal : PIGMENTS[i].color;
       total += amount;
       r += amount * Math.log(c.r + 0.02);
       g += amount * Math.log(c.g + 0.02);
@@ -57,7 +65,7 @@ export class Load {
 
   /** The mixture in words: its paints, most first. */
   names(): string {
-    const parts = this.amounts.map((amount, i) => ({ amount, name: PIGMENTS[i].name })).filter((p) => p.amount > 0.05);
+    const parts = this.amounts.map((amount, i) => ({ amount, name: i === PETAL ? 'Petal paint' : PIGMENTS[i].name })).filter((p) => p.amount > 0.05);
     parts.sort((a, b) => b.amount - a.amount);
     if (parts.length === 0) return 'Clean brush';
     if (parts.length === 1) return parts[0].name;

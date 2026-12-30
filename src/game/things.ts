@@ -44,6 +44,8 @@ export interface Thing {
   island: boolean;
   /** A cloud lying low over the ground. */
   mist: boolean;
+  /** Painted with petal paint, so it glows as the light goes. */
+  shine: boolean;
 }
 
 export const MOUNTAIN_AT = 236;
@@ -98,7 +100,7 @@ export function makeThing(kind: Kind, u: number, v: number, seed: number, paint:
       if (island) pos.y = -5.75;
     }
   }
-  return { kind, u, v, seed, color, mixed: paint !== null, pos, size, distance, island, mist };
+  return { kind, u, v, seed, color, mixed: paint !== null, pos, size, distance, island, mist, shine: false };
 }
 
 // ---- remembering a painting ---------------------------------------------------

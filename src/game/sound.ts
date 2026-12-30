@@ -4,8 +4,8 @@
 import type { Kit } from '../platform/kit/types';
 import { clamp } from './util';
 
-export type SoundName = 'dab' | 'knife' | 'grow' | 'mix' | 'wash' | 'shake' | 'pick' | 'nut' | 'feed' | 'friend' | 'log' | 'lamp' | 'step' | 'grass' | 'end' | 'hum';
-export interface SoundState { outside: number; fire: number; lake: number; dusk: number; talking: boolean; painted: number }
+export type SoundName = 'dab' | 'knife' | 'grow' | 'mix' | 'wash' | 'shake' | 'pick' | 'nut' | 'feed' | 'friend' | 'log' | 'lamp' | 'step' | 'grass' | 'end' | 'hum' | 'plant' | 'petal' | 'grind' | 'knock' | 'aim' | 'bow' | 'geese' | 'flick' | 'grown';
+export interface SoundState { outside: number; fire: number; lake: number; dusk: number; talking: boolean; painted: number; rain: number }
 export interface Sound { play(name: SoundName, at?: number): void; update(dt: number, state: SoundState): void }
 
 // G, Em, C, D with open notes, as steps from G3.
@@ -53,6 +53,7 @@ export function createSound(kit: Kit): Sound {
   const wind = bed('bandpass', 380, 0.6);
   const fire = bed('lowpass', 260, 0.4);
   const lake = bed('bandpass', 620, 0.5);
+  const rain = bed('bandpass', 1700, 0.35);
 
   // One plucked string, worked out once and played at every pitch.
   const base = 196;
@@ -152,6 +153,15 @@ export function createSound(kit: Kit): Sound {
       else if (name === 'step') hush('lowpass', 300 + r * 90, 110, 0, 0.09, 0.2, 0.006);
       else if (name === 'grass') hush('bandpass', 1300 + r * 500, 800, 0, 0.13, 0.055, 0.03, 0.6);
       else if (name === 'hum') { const f = 96 + r * 26; tone('triangle', f, f * 0.9, 0, 0.2, 0.05, 0.04, 0.4); hush('bandpass', 480 + r * 300, 420, 0, 0.17, 0.028, 0.04, 5); }
+      else if (name === 'plant') { hush('lowpass', 420, 160, 0, 0.16, 0.45, 0.02); hush('lowpass', 360, 140, 0.2, 0.14, 0.3, 0.02); [0, 7, 12].forEach((n, i) => tone('sine', hz(n), hz(n), 0.3 + i * 0.12, 0.9, 0.05, 0.02, 1)); }
+      else if (name === 'petal') { hush('highpass', 2600, 3800, 0, 0.09, 0.07, 0.02); tone('sine', hz(16 + scale[Math.floor(r * 4)]), hz(16), 0.04, 0.6, 0.04, 0.01, 1); }
+      else if (name === 'grind') { for (let i = 0; i < 5; i += 1) hush('bandpass', 900, 1500, i * 0.25, 0.2, 0.17, 0.08, 1.4); [4, 7, 12, 16].forEach((n, i) => tone('sine', hz(12 + n), hz(12 + n), 1.1 + i * 0.09, 0.9, 0.035, 0.02, 1)); }
+      else if (name === 'knock') { for (let i = 0; i < 3; i += 1) { hush('lowpass', 420, 200, i * 0.17, 0.07, 0.75, 0.003); tone('sine', 190, 130, i * 0.17, 0.08, 0.16, 0.004, 0.5); } }
+      else if (name === 'aim') { [0, 4, 7, 11, 14].forEach((n, i) => { pluck(12 + n, ctx.currentTime + i * 0.085, 0.36); tone('sine', hz(24 + n), hz(24 + n), i * 0.085, 1.3, 0.022, 0.01, 1.4); }); }
+      else if (name === 'bow') { [0, 2, 4, 7, 9, 12, 14, 16].forEach((n, i) => tone('sine', hz(12 + n), hz(12 + n), i * 0.13, 2.2, 0.024, 0.1, 1.5)); }
+      else if (name === 'geese') { for (let i = 0; i < 6; i += 1) { const f = 430 + Math.random() * 120; tone('sawtooth', f, f * 0.8, i * 0.31 + Math.random() * 0.12, 0.16, 0.007, 0.03, 1.5); } }
+      else if (name === 'flick') hush('bandpass', 1900, 900, 0, 0.1, 0.06, 0.02, 0.8);
+      else if (name === 'grown') { [0, 7, 12, 19].forEach((n, i) => pluck(n, ctx.currentTime + i * 0.14, 0.3)); }
       else if (name === 'end') { [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => pluck(n, ctx.currentTime + 0.2 + i * 0.16, 0.5)); }
     },
     update(dt, s) {
@@ -164,6 +174,7 @@ export function createSound(kit: Kit): Sound {
       wind.filter.frequency.setTargetAtTime(300 + gust * 300, now, 0.6);
       fire.level.gain.setTargetAtTime(s.fire * 0.16, now, 0.3);
       lake.level.gain.setTargetAtTime(s.lake * 0.05 * (0.6 + 0.4 * Math.sin(clock * 1.1)), now, 0.3);
+      rain.level.gain.setTargetAtTime(s.rain * (0.07 + s.outside * 0.09), now, 0.5);
       guitar.gain.setTargetAtTime((s.talking ? 0.2 : 0.3) * (1 - s.outside * 0.25), now, 0.8);
 
       // The guitar plays a little fuller as the painting fills, and thins out at dusk.
@@ -186,7 +197,7 @@ export function createSound(kit: Kit): Sound {
       bird -= dt;
       if (bird < 0) {
         bird = 1.6 + Math.random() * 5;
-        if (s.dusk < 0.75) {
+        if (s.dusk < 0.75 && s.rain < 0.3) {
           const f = 2300 + Math.random() * 1700;
           const loud = (0.008 + Math.random() * 0.012) * (0.6 + s.outside * 0.9);
           const notes = 2 + Math.floor(Math.random() * 4);

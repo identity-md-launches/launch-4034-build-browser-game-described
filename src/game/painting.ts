@@ -93,7 +93,10 @@ export class Painting {
     this.compose();
   }
 
-  dab(thing: Thing): void {
+  /** Lays a thing down. `instead` is the younger self it has outgrown, if any. */
+  dab(thing: Thing, instead: Thing | null = null): void {
+    const old = instead ? this.things.indexOf(instead) : -1;
+    if (old >= 0) this.things.splice(old, 1);
     this.things.push(thing);
     this.strokes.push(...this.strokesFor(thing));
   }
@@ -266,6 +269,18 @@ export class Painting {
         ctx.fillStyle = css(rand() < 0.4 ? light : color, 0.9 + rand() * 0.25);
         ctx.beginPath();
         ctx.ellipse(fx, fy - tall, Math.max(1.3, px * 0.034), Math.max(1.1, px * 0.026), rand(), 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    if (t.shine) {
+      // Petal paint leaves bright flecks.
+      const spread = t.kind === 'mountain' ? this.h * 0.05 : Math.max(5, px * 0.3);
+      const lift = t.kind === 'mountain' || t.kind === 'cloud' || t.kind === 'flower' ? 0 : px * 0.5;
+      const fleck = color.clone().lerp(new THREE.Color(0xfff6d8), 0.72);
+      for (let i = 0; i < 9; i += 1) push((ctx) => {
+        ctx.fillStyle = css(fleck, 1, 0.95);
+        ctx.beginPath();
+        ctx.arc(x + (rand() - 0.5) * 2 * spread, y - lift + (rand() - 0.5) * 2 * spread * (t.kind === 'flower' ? 0.3 : 1), least * (0.8 + rand() * 0.9), 0, Math.PI * 2);
         ctx.fill();
       });
     }

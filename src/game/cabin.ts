@@ -22,6 +22,8 @@ export interface Cabin {
   pigments: THREE.Vector3[];
   washAt: THREE.Vector3;
   bowlAt: THREE.Vector3;
+  mortarAt: THREE.Vector3;
+  jarAt: THREE.Vector3;
   lampAt: THREE.Vector3;
   fireAt: THREE.Vector3;
   sillAt: THREE.Vector3;
@@ -29,6 +31,10 @@ export interface Cabin {
   solids: Circle[];
   /** Smears the mixture on the palette and colours the wash. */
   smear(load: Load): void;
+  /** Shows petals waiting in the mortar, and the petal paint in its jar. Null is empty. */
+  petals(waiting: THREE.Color | null, paint: THREE.Color | null): void;
+  /** Turns the pestle. */
+  grind(): void;
   update(dt: number, clock: number, dusk: number, lamp: number, stoke: number, calm: boolean): void;
 }
 
@@ -242,6 +248,28 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   const bowlAt = new THREE.Vector3(4.3, 0.86, -1.45);
   b.add(wood, new THREE.LatheGeometry([new THREE.Vector2(0.001, 0.01), new THREE.Vector2(0.09, 0.012), new THREE.Vector2(0.15, 0.06), new THREE.Vector2(0.17, 0.11), new THREE.Vector2(0.158, 0.11), new THREE.Vector2(0.135, 0.06), new THREE.Vector2(0.001, 0.03)], 28), bowlAt.x, 0.765, bowlAt.z, 0, 0, 0, 0x8a5a34);
   b.add(cloth, new THREE.CylinderGeometry(0.045, 0.038, 0.1, 18), 4.42, 0.81, -1.88, 0, 0, 0, 0x5d7f86);
+  // A stone mortar to grind petals in, and a jar by the palette for the paint they make.
+  const mortarAt = new THREE.Vector3(4.28, 0.83, -1.12);
+  b.add(stone, new THREE.LatheGeometry([[0.001, 0], [0.06, 0], [0.065, 0.015], [0.055, 0.03], [0.085, 0.07], [0.095, 0.115], [0.08, 0.115], [0.065, 0.07], [0.001, 0.045]].map(([x, y]) => new THREE.Vector2(x, y)), 26), mortarAt.x, 0.76, mortarAt.z, 0, 0, 0, 0xc9c2b6);
+  const pestle = new THREE.Group();
+  const stick = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.15, 6, 12), std({ color: 0xd8d0c2, roughness: 0.8, map: tex.stone, bumpMap: tex.stone, bumpScale: 1 }));
+  stick.position.y = 0.09;
+  stick.castShadow = true;
+  pestle.add(stick);
+  pestle.position.set(mortarAt.x, 0.815, mortarAt.z);
+  const petalMaterial = std({ color: 0xffffff, roughness: 0.7, side: THREE.DoubleSide, map: tex.cloth });
+  const petalHeap = new THREE.InstancedMesh(new THREE.CircleGeometry(0.02, 8).scale(1, 0.7, 1), petalMaterial, 16);
+  for (let i = 0; i < 16; i += 1) petalHeap.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(mortarAt.x + Math.cos(i * 2.4) * 0.011 * (i % 6), 0.832 + (i % 4) * 0.005, mortarAt.z + Math.sin(i * 2.4) * 0.011 * (i % 6)), new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.2 + (i % 3) * 0.3, i, i * 2)), new THREE.Vector3(1, 1, 1)));
+  petalHeap.visible = false;
+  const jarAt = new THREE.Vector3(1.79, 0.79, -2.09);
+  const jar = new THREE.Mesh(new THREE.LatheGeometry([[0.001, 0], [0.036, 0], [0.04, 0.01], [0.04, 0.065], [0.032, 0.078], [0.034, 0.088]].map(([x, y]) => new THREE.Vector2(x, y)), 22), std({ color: 0xdfeae6, roughness: 0.1, map: tex.fleck, transparent: true, opacity: 0.36, side: THREE.DoubleSide, depthWrite: false }));
+  jar.position.set(jarAt.x, 0.745, jarAt.z);
+  const jarMaterial = std({ color: 0xffffff, roughness: 0.3, map: tex.cloth, emissive: 0xffffff, emissiveIntensity: 0.25 });
+  const jarPaint = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.034, 0.05, 20), jarMaterial);
+  jarPaint.position.set(jarAt.x, 0.775, jarAt.z);
+  jarPaint.visible = false;
+  group.add(pestle, petalHeap, jar, jarPaint);
+  let grinding = 0;
   const nutMaterial = std({ vertexColors: true, roughness: 0.5, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 0.6 });
   const nuts = new THREE.InstancedMesh(acornGeometry(), nutMaterial, 7);
   for (let i = 0; i < 7; i += 1) {
@@ -388,7 +416,7 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   const washNow = washClean.clone();
 
   return {
-    group, board: canvasBoard, face, frame, gallery, rack, pigments, washAt, bowlAt, lampAt, fireAt, nuts,
+    group, board: canvasBoard, face, frame, gallery, rack, pigments, washAt, bowlAt, mortarAt, jarAt, lampAt, fireAt, nuts,
     sillAt: new THREE.Vector3(2.02, WINDOW.bottom + 0.025, -3.93),
     solids: [
       { x: ex, z: CANVAS_AT.z - 0.15, r: 0.62 }, { x: -0.62, z: -1.9, r: 0.38 }, { x: 1.5, z: -1.9, r: 0.42 },
@@ -400,7 +428,18 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
       smearMaterial.color.copy(load.color);
       if (!load.empty) washNow.lerp(load.color, 0.12);
     },
+    petals(waiting, paint) {
+      petalHeap.visible = waiting !== null;
+      if (waiting) petalMaterial.color.copy(waiting);
+      jarPaint.visible = paint !== null;
+      if (paint) { jarMaterial.color.copy(paint); jarMaterial.emissive.copy(paint); }
+    },
+    grind() { grinding = 1.4; },
     update(dt, clock, dusk, lamp, stoke, calm) {
+      grinding = Math.max(0, grinding - dt);
+      const swing = Math.min(1, grinding * 3);
+      pestle.rotation.set(0.42 * mix(1, Math.cos(clock * 13), swing), 0, -0.42 * mix(1, Math.sin(clock * 13), swing));
+
       const speed = calm ? 0.35 : 1;
       flames.forEach((f, i) => {
         const n = Math.sin(clock * 7 * speed + i * 2.1) * 0.5 + Math.sin(clock * 11.3 * speed + i) * 0.5;
@@ -409,7 +448,7 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
         f.position.y = 0.22 + h * 0.5;
       });
       fireLight.intensity = (7 + Math.sin(clock * 9 * speed) * 0.7 + Math.sin(clock * 14.7 * speed) * 0.5) * (1 + dusk * 0.7 + stoke);
-      const on = Math.max(lamp, dusk * 0.9);
+      const on = Math.max(lamp, dusk * 0.7);
       lampLight.intensity = on * 9;
       hanging.material.emissiveIntensity = 0.05 + on * 2.2;
       bulb.material.emissiveIntensity = 0.05 + on * 2.4;

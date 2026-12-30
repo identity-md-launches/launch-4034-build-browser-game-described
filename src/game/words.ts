@@ -34,6 +34,7 @@ export const IDLE = [
   'Take all the time you like. The mountain is not going anywhere.',
   'I like to just stand and look for a while. That counts as painting too.',
   'You can walk right out that door and visit what you painted.',
+  'Flowers you paint can be picked, and petals make a paint that glows at dusk.',
   'If you ever feel stuck, make one small dab. The next one will know what to do.',
   'Hear that fire? That is the sound of nothing being wrong.',
   'Some days want a lot of trees. Some days want one.',
@@ -50,6 +51,26 @@ export const CHAT = ['Hello there. It is good to have company while I paint.', '
 export const FIRE = 'Good and warm now. Thank you.';
 export const AFTERNOON = 'The light is going gold. This is my favorite part to paint in.';
 export const DUSK = 'The sun is nearly down. One last dab, if there is one you have been saving.';
-export const LAMP = 'Evening it is. Let us watch the light come down together.';
+export const LAMP = 'There. A little light makes any room friendlier.';
+
+// Things to do outside, and what comes of them.
+export const PLANTED = ['In the ground it goes. It will come up in whatever color is on your brush.', 'You planted that one. Give it an hour or two and it will be taller than me.', 'A tree is just an acorn that kept at it.'];
+export const GROWN = 'Look at that. The acorn you planted is a whole tree now.';
+export const PICKED = 'Smell those. Bring the petals in to the mortar by the door, and we will make paint of them.';
+export const GROUND = ['Petal paint. It goes in the jar by your palette, and it holds on to the light when evening comes.', 'A new batch. That color grew out there this morning.'];
+export const SHONE = 'That one is going to glow at dusk. You wait and see.';
+export const KNOCKED = ['Somebody is home. They left two acorns on the step for you.', 'What nice neighbors. That is what happens when you paint a door on things.'];
+export const LANTERN = 'That is a good light to walk home by.';
+export const LANTERNS = 'All four lit. Nobody will miss the path tonight.';
+export const NO_PETALS = 'Nothing to grind yet. Paint some wildflowers, walk out and pick them, and bring the petals here.';
+export const NO_PAINT = 'This jar is for petal paint. It starts with wildflowers and ends in the mortar by the door.';
+
+export const MIST = 'See that mist on the lake? It will lift when it is good and ready.';
+export const MIDDAY = 'I see a few gray clouds coming. That is only the valley asking for a drink.';
+export const RAIN = 'There is the rain. Everything you planted is going to love this.';
+export const SNOW = 'A little snow coming down. Look how quiet it makes everything.';
+export const BOW = 'Well, look out there. A rainbow. We could not have painted it better.';
+export const GEESE = 'There go the geese, heading home.';
+export const LANTERN_TIME = 'It is getting on toward evening. The lanterns along the path would like a light.';
 export const HANG = 'That is a finished painting, friend. Let us hang it where everybody can see.';
 export const HANG_EMPTY = 'A quiet canvas for a quiet day. I think that is worth hanging up too.';
