@@ -44,21 +44,40 @@ export function surroundings(kit: Kit): THREE.Texture {
 
 export function createDraw(kit: Kit, scene: THREE.Scene, camera: THREE.PerspectiveCamera): (renderer: THREE.WebGLRenderer) => void {
   let composer: EffectComposer | null = null;
+  let samples = 0;
   const size = new THREE.Vector2();
   let width = 0;
   let height = 0;
+  const drop = (): void => {
+    if (!composer) return;
+    for (const pass of composer.passes) pass.dispose();
+    composer.dispose();
+    composer = null;
+    width = 0;
+  };
   return (renderer) => {
-    if (kit.quality === 'low') { renderer.render(scene, camera); return; }
+    if (kit.quality === 'low') { drop(); renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(size);
+    // The number of samples is fixed when a buffer is made, so another quality needs new buffers.
+    const wanted = kit.quality === 'high' ? 4 : 2;
+    if (samples !== wanted) drop();
     if (!composer) {
-      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 2 });
+      samples = wanted;
+      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
       composer.addPass(new ShaderPass(calmGlints));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.26, 0.6, 1.0));
       composer.addPass(new OutputPass());
     }
-    if (width !== size.x || height !== size.y) { width = size.x; height = size.y; composer.setSize(width, height); }
+    if (width !== size.x || height !== size.y) {
+      width = size.x;
+      height = size.y;
+      // These are drawing-buffer pixels already. The composer's own setSize would multiply them by the pixel ratio again.
+      composer.renderTarget1.setSize(width, height);
+      composer.renderTarget2.setSize(width, height);
+      for (const pass of composer.passes) pass.setSize(width, height);
+    }
     composer.render();
   };
 }

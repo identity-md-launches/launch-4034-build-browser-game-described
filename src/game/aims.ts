@@ -16,7 +16,7 @@ export interface Situation {
   flowersOut: boolean; cabinsOut: boolean; rainbow: boolean; day: number;
 }
 /** A place a hint points at; the game puts a soft glint on it. */
-export type Place = 'bowl' | 'sill' | 'mortar' | 'jar' | 'palette' | 'flower' | 'cabin' | 'lantern' | '';
+export type Place = 'bowl' | 'sill' | 'mortar' | 'jar' | 'palette' | 'flower' | 'cabin' | 'lantern' | 'bow' | '';
 export interface Hint { text: string; at: Place }
 
 interface Aim { id: AimId; text: string; icon: AimIcon; need: number; have: (t: Tally) => number }
@@ -45,9 +45,14 @@ export interface AimState { readonly aim: Aim; have: number; done: boolean; /** 
 export class Aims {
   list: AimState[] = [];
 
-  begin(daysPainted: number): void {
-    this.list = DAYS[daysPainted % DAYS.length].flatMap((id) => AIMS.filter((a) => a.id === id)).map((aim) => ({ aim, have: 0, done: false, glow: 0 }));
+  /** Snow leaves no rainbow behind it, so a winter day asks for something else instead. */
+  begin(daysPainted: number, winter: boolean): void {
+    const today = DAYS[daysPainted % DAYS.length];
+    const instead: AimId = today.includes('mix') ? 'lake' : 'mix';
+    this.list = today.map((id) => (winter && id === 'rainbow' ? instead : id)).flatMap((id) => AIMS.filter((a) => a.id === id)).map((aim) => ({ aim, have: 0, done: false, glow: 0 }));
   }
+  /** True while this aim is on today's list and not met. */
+  wants(id: AimId): boolean { return this.list.some((a) => a.aim.id === id && !a.done); }
   get met(): number { return this.list.filter((a) => a.done).length; }
 
   /** Counts again. Returns the aim just met, if any. */
@@ -64,7 +69,7 @@ export class Aims {
   /** The next step toward the first aim whose time it is. */
   hint(s: Situation): Hint {
     const open = this.list.filter((a) => !a.done).map((a) => a.aim.id);
-    if (s.rainbow && open.includes('rainbow')) return { text: 'Look out for the rainbow', at: '' };
+    if (s.rainbow && open.includes('rainbow')) return { text: 'Look up at the rainbow', at: 'bow' };
     if (s.day > 0.72 && open.includes('lanterns')) return { text: 'Light the lanterns along the path', at: 'lantern' };
     const now = open.find((id) => id !== 'rainbow' && id !== 'lanterns');
     if (now) return step(now, s);

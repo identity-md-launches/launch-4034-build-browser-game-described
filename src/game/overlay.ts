@@ -13,7 +13,7 @@ const INK = '#fbf4e4';
 const PANEL = 'rgba(38, 26, 18, 0.72)';
 const ACCENT = '#f2b84b';
 
-export interface OverlayState { brush: number; load: Load; prompt: string; paintPrompt: boolean; device: InputState['device']; aims: AimState[]; /** Standing at the easel, where words would cover the canvas. */ atEasel: boolean; calm: boolean }
+export interface OverlayState { brush: number; load: Load; prompt: string; paintPrompt: boolean; device: InputState['device']; aims: AimState[]; /** Standing at the easel, where words would cover the canvas. */ atEasel: boolean; /** Something has been painted today. */ begun: boolean; calm: boolean }
 
 function icon(ctx: CanvasRenderingContext2D, kind: Kind, x: number, y: number, s: number): void {
   ctx.beginPath();
@@ -45,7 +45,7 @@ function icon(ctx: CanvasRenderingContext2D, kind: Kind, x: number, y: number, s
   ctx.fill('nonzero');
 }
 
-/** A small picture for each aim, for views with no room for its words. */
+/** A small picture for each aim: beside its words on a phone, and alone where there is no room for words. */
 function aimIcon(ctx: CanvasRenderingContext2D, name: AimIcon, x: number, y: number, s: number): void {
   if (name === 'tree') { icon(ctx, 'fir', x, y, s); return; }
   if (name === 'flower') { icon(ctx, 'flower', x, y, s); return; }
@@ -106,27 +106,35 @@ function tick(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): v
 
 interface Box { x: number; y: number; w: number; h: number }
 const CARD_ROW = 25;
+/** On a phone the rows are closer and each has its picture. */
+const PHONE_ROW = 21;
 const TILE = 28;
 
-/** The aims in words, on a card. Returns where it stands. */
-function aimCard(ctx: CanvasRenderingContext2D, aims: AimState[], x: number, y: number, calm: boolean): Box {
+/** How much room the aims take in words. */
+function cardSize(ctx: CanvasRenderingContext2D, aims: AimState[], phone: boolean): { w: number; h: number } {
   ctx.font = `600 14px ${FONT}`;
+  return { w: Math.ceil(Math.max(...aims.map((a) => ctx.measureText(`${a.aim.text}: 0`).width))) + (phone ? 42 : 52), h: phone ? 33 + aims.length * PHONE_ROW : 40 + aims.length * CARD_ROW };
+}
+
+/** The aims in words, on a card. Returns where it stands. */
+function aimCard(ctx: CanvasRenderingContext2D, aims: AimState[], x: number, y: number, phone: boolean, calm: boolean): Box {
+  const { w, h } = cardSize(ctx, aims, phone);
+  const [pad, row, head] = phone ? [10, PHONE_ROW, 28] : [14, CARD_ROW, 34];
+  const mark = x + (phone ? 19 : 23);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const words = aims.map((a) => (a.aim.need > 1 && !a.done ? `${a.aim.text}: ${a.have}` : a.aim.text));
-  const w = Math.max(...aims.map((a) => ctx.measureText(`${a.aim.text}: 0`).width)) + 52;
-  const h = 40 + aims.length * CARD_ROW;
   panel(ctx, x, y, w, h, 12);
   ctx.fillStyle = INK;
-  ctx.fillText('Today, if you like', x + 14, y + 20);
+  ctx.fillText('Today, if you like', x + pad, y + (phone ? 17 : 20));
   aims.forEach((a, i) => {
-    const cy = y + 34 + CARD_ROW * (i + 0.5);
-    if (a.glow > 0) { ctx.globalAlpha = Math.min(1, a.glow * 2) * 0.36; ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(x + 6, cy - 12, w - 12, 24, 8); ctx.fill(); ctx.globalAlpha = 1; }
-    if (a.done) tick(ctx, x + 23, cy, 8 + (calm ? 0 : Math.max(0, a.glow - 0.8) * 22));
-    else { ctx.strokeStyle = 'rgba(251, 244, 228, 0.75)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + 23, cy, 7.5, 0, Math.PI * 2); ctx.stroke(); }
+    const cy = y + head + row * (i + 0.5);
+    if (a.glow > 0) { ctx.globalAlpha = Math.min(1, a.glow * 2) * 0.36; ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(x + 6, cy - row / 2 + 0.5, w - 12, row - 1, 8); ctx.fill(); ctx.globalAlpha = 1; }
+    if (a.done) tick(ctx, mark, cy, 8 + (calm ? 0 : Math.max(0, a.glow - 0.8) * 22));
+    else if (phone) { ctx.fillStyle = INK; aimIcon(ctx, a.aim.icon, mark, cy, 7.5); } else { ctx.strokeStyle = 'rgba(251, 244, 228, 0.75)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(mark, cy, 7.5, 0, Math.PI * 2); ctx.stroke(); }
     ctx.fillStyle = INK;
     ctx.font = `400 14px ${FONT}`;
-    ctx.fillText(words[i], x + 40, cy + 1);
+    ctx.fillText(words[i], x + (phone ? 34 : 40), cy + 1);
   });
   return { x, y, w, h };
 }
@@ -239,10 +247,18 @@ export function drawOverlay(kit: Kit, state: OverlayState): void {
     low += 52;
   }
 
-  // The aims: a card of words where there is room beside the canvas, else a row of pictures.
+  // The aims in words, and as a row of pictures at the easel, so the canvas and the valley over it stay clear.
+  // On a phone the words stand under the brushes, or on its side in the far corner. Where they would reach
+  // the middle of the view, as on a very small phone, the pictures stay.
   const taken: Box[] = [{ x: x0, y: top, w: Math.max(rowW, 0), h: low - top }];
-  if (layout.shape === 'wide' && layout.width >= 900 && !state.atEasel && bottom - top > 40 + state.aims.length * CARD_ROW) {
-    taken.push(aimCard(ctx, state.aims, left, top, state.calm));
+  const phone = layout.shape !== 'wide';
+  const card = cardSize(ctx, state.aims, phone);
+  const cardX = layout.shape === 'short' ? right - card.w : left;
+  const cardY = layout.shape === 'upright' ? low + 6 : top;
+  const clear = layout.shape === 'upright' ? cardY + card.h < layout.height / 2 - 16 : layout.shape === 'short' ? cardX > x0 + rowW + 8 && (cardX > layout.width / 2 + 12 || cardY + card.h < layout.height / 2 - 10) : cardX + card.w + 8 < x0;
+  if (clear && cardY + card.h <= bottom && !(state.atEasel && (phone || state.begun))) {
+    taken.push(aimCard(ctx, state.aims, cardX, cardY, phone, state.calm));
+    if (layout.shape === 'upright') low = cardY + card.h;
   } else {
     const w = state.aims.length * TILE + 10;
     const beside = layout.shape === 'wide' ? left : layout.shape === 'short' ? right - w : x0 + rowW + 8;

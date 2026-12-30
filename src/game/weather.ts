@@ -27,6 +27,8 @@ export class Weather {
   /** The middle of the arch, to look at. */
   readonly bowAt = new THREE.Vector3(26, 60, -205);
   private clouds = 0;
+  /** When in the day the rainbow starts to fade. */
+  private fade = 0;
   private snowy = false;
   private readonly fall = { uTime: { value: 0 }, uAmount: { value: 0 }, uEye: { value: new THREE.Vector3() }, uScale: { value: 500 } };
   private readonly arch = { uBow: { value: 0 } };
@@ -124,15 +126,18 @@ void main() {
     this.rain = 0;
     this.damp = 0;
     this.bow = 0;
+    this.fade = 0;
   }
 
-  update(dt: number, day: number, clouds: number, camera: THREE.PerspectiveCamera, scale: number, calm: boolean): void {
+  /** `linger` keeps the rainbow until the golden hour, for a player who has yet to look up at it. */
+  update(dt: number, day: number, clouds: number, linger: boolean, camera: THREE.PerspectiveCamera, scale: number, calm: boolean): void {
     if (day < RAIN_AT) this.clouds = Math.min(8, clouds);
     const until = RAIN_AT + 0.1 + this.clouds * 0.01;
     const peak = 0.5 + this.clouds * 0.0625;
     this.rain = peak * smooth(RAIN_AT, RAIN_AT + 0.03, day) * (1 - smooth(until - 0.03, until, day));
     this.damp = clamp(this.damp + dt * (this.rain > 0.1 ? 0.12 : -0.012), 0, 1);
-    this.bow = smooth(until - 0.02, until + 0.02, day) * (1 - smooth(until + 0.13, until + 0.19, day));
+    this.fade = Math.max(this.fade, until + 0.13, linger ? Math.min(day, 0.84) : 0);
+    this.bow = smooth(until - 0.02, until + 0.02, day) * (1 - smooth(this.fade, this.fade + 0.06, day));
 
     const showing = this.rain > 0.01;
     this.drops.visible = showing && !this.snowy;

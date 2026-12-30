@@ -16,6 +16,7 @@
 // weather.ts and visitors.ts.
 import * as THREE from 'three';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
+import { PAGES, readKept, writeKept } from './album';
 import { Aims, hourName, type Hint, type Place, type Tally } from './aims';
 import { Bob, BOB_AT } from './bob';
 import { acornGeometry, buildCabin } from './cabin';
@@ -31,7 +32,7 @@ import { Painting } from './painting';
 import { CANVAS_AT, CANVAS_H, CANVAS_TILT, CANVAS_W, EYE, footAt, keepIn, LAKE, lakeDepth, SPOT, toCanvas, WALL_AT, type Circle } from './place';
 import { createSound } from './sound';
 import { makeSurfaces } from './textures';
-import { BRUSHES, KINDS, makeThing, naturalColor, PAGES, readRecipe, writeRecipe, type Kind, type Thing } from './things';
+import { BRUSHES, KINDS, makeThing, naturalColor, sownSize, YOUNG, type Kind, type Thing } from './things';
 import { clamp, mix, smooth } from './util';
 import { Valley } from './valley';
 import { Visitors } from './visitors';
@@ -50,6 +51,9 @@ const HANG_SECONDS = 9;
 const NUT_SIZE = 3.4;
 const EXPOSURE = 1.25;
 const CANVAS_GLOW = 0.24;
+/** The upright title and evening views, in heights of the strip above the panel: pixels for a slope of one, and where eye level falls. */
+const TITLE = { unit: 1.68, level: 0.25 };
+const EVENING = { unit: 2.2, level: 0.67 };
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
@@ -166,6 +170,7 @@ function setup(kit: Kit): Game {
   const other = new THREE.Vector3();
   const hit = new THREE.Vector3();
   const dig = new THREE.Vector3();
+  const toward = new THREE.Vector3();
   const boardUp = new THREE.Vector3(0, Math.cos(CANVAS_TILT), -Math.sin(CANVAS_TILT));
   const boardOut = new THREE.Vector3(0, Math.sin(CANVAS_TILT), Math.cos(CANVAS_TILT));
   const buffer = new THREE.Vector2();
@@ -203,9 +208,9 @@ function setup(kit: Kit): Game {
       if (!all || all === picture.text) return;
       picture.text = all;
       picture.painting ??= new Painting(kit, 360);
-      const recipe = readRecipe(pages);
-      picture.painting.clear(recipe.season);
-      picture.painting.fill(recipe.things);
+      const kept = readKept(pages);
+      if (kept.small) picture.painting.show(kept.small);
+      else { picture.painting.clear(kept.season); picture.painting.fill(kept.things); }
       const frame = cabin.gallery[slot];
       frame.face.material.map = picture.painting.texture;
       frame.face.material.needsUpdate = true;
@@ -215,7 +220,7 @@ function setup(kit: Kit): Game {
   const daysPainted = (): number => { const n = kit.store.get('days'); return typeof n === 'number' ? n : 0; };
   const keepPainting = (): void => {
     const slot = daysPainted() % cabin.gallery.length;
-    if (painting.things.length > 0) writeRecipe(painting.things, season).forEach((text, page) => kit.store.set(`painting${slot}${page}`, text));
+    if (painting.things.length > 0) writeKept(painting.things, season, () => painting.small()).forEach((text, page) => kit.store.set(`painting${slot}${page}`, text));
     if (painting.things.length > 0) kit.store.set('days', daysPainted() + 1);
   };
 
@@ -225,18 +230,26 @@ function setup(kit: Kit): Game {
     hand.hold(index);
     cabin.rack.forEach((b, i) => { b.visible = i !== index; });
   };
+  /** Set when the list of acorns changes. Otherwise they are laid again only while one is still growing. */
+  let nutsMoved = true;
+  const nutTurn = new THREE.Euler();
+  const nutSpin = new THREE.Quaternion();
+  const nutMatrix = new THREE.Matrix4();
   const layNuts = (): void => {
+    if (!nutsMoved && !lying.some((n) => n.age < 2.6)) return;
+    nutsMoved = false;
     nuts.count = lying.length;
     lying.forEach((n, i) => {
       const s = NUT_SIZE * clamp((n.age - 2) * 2, 0.001, 1);
       const y = footAt(n.x, n.z) + 0.05 * NUT_SIZE * 0.5;
-      nuts.setMatrixAt(i, new THREE.Matrix4().compose(scratch.set(n.x, y, n.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(1.2, n.x * 9, 0)), other.set(s, s, s)));
+      nuts.setMatrixAt(i, nutMatrix.compose(scratch.set(n.x, y, n.z), nutSpin.setFromEuler(nutTurn.set(1.2, n.x * 9, 0)), other.set(s, s, s)));
     });
     nuts.instanceMatrix.needsUpdate = true;
   };
   const dropNut = (x: number, z: number, tree: boolean): void => {
     if (lying.length >= 24 || lakeDepth(x, z) > -0.05 || z < -102 || Math.abs(x) > 41) return;
     lying.push({ x, z, age: tree ? 0 : 9, tree });
+    nutsMoved = true;
   };
 
   /** Can the player walk up to it? */
@@ -280,6 +293,7 @@ function setup(kit: Kit): Game {
         const step = t.size * 0.62 + 0.4;
         for (const s of [-1, 1]) lying.push({ x: t.pos.x + (dx / d) * step + (dz / d) * s * 0.4, z: t.pos.z + (dz / d) * step - (dx / d) * s * 0.4, age: 1.4, tree: false });
         if (lying.length > 24) lying.splice(0, lying.length - 24);
+        nutsMoved = true;
         if (!known) { known = true; visits += 1; score += 30; }
         speak(pick(words.KNOCKED));
       },
@@ -308,11 +322,11 @@ function setup(kit: Kit): Game {
     seed += 1;
     const color = load.empty ? naturalColor('leaf', season, (seed * 0.37) % 1) : load.color.clone();
     const on = toCanvas(at);
-    const tree: Thing = { kind: 'leaf', u: on.u, v: on.v, seed, color, mixed: !load.empty, pos: at.clone(), size: 4 + (seed % 5) * 0.35, distance: Math.hypot(at.x - SPOT.x, at.z - SPOT.z), island: false, mist: false, shine: load.shines };
+    const tree: Thing = { kind: 'leaf', u: on.u, v: on.v, seed, color, mixed: !load.empty, pos: at.clone(), size: sownSize(seed), distance: Math.hypot(at.x - SPOT.x, at.z - SPOT.z), island: false, mist: false, shine: load.shines, sown: 'grown' };
     groves.plant(tree);
     // If it stands in view of the window, it is on the canvas too.
     const seen = on.u > 0.01 && on.u < 0.99 && on.v > 0.05 && on.v < 1.04;
-    const drawn = seen ? { ...tree, pos: tree.pos, color: tree.color, size: tree.size * 0.22 } : null;
+    const drawn: Thing | null = seen ? { ...tree, pos: tree.pos, color: tree.color, size: tree.size * YOUNG, sown: 'young' } : null;
     if (drawn) painting.dab(drawn);
     saplings.push({ tree, drawn, nut: 20, grown: false });
     hand.dab();
@@ -328,8 +342,7 @@ function setup(kit: Kit): Game {
     const thing = makeThing(info.kind, u, v, seed, load.empty ? null : load.color, season);
     thing.shine = load.shines;
     painting.dab(thing);
-    const gone = groves.add(thing, false);
-    if (gone) { const at = wild.findIndex((s) => s.thing === gone); if (at >= 0) wild.splice(at, 1); }
+    groves.add(thing, false);
     if (thing.kind === 'flower' && nearby(thing)) wild.push(flowerSpot(thing));
     if (thing.kind === 'cabin' && nearby(thing)) wild.push(cabinSpot(thing));
     if (thing.island) onLake += 1;
@@ -407,10 +420,12 @@ function setup(kit: Kit): Game {
       hand.shake();
       sound.play('wash');
       sound.play('shake');
+      // Drops fly either way: the color of the paint, or a few of clear water.
+      if (!dirty) color.setRGB(0.62, 0.78, 0.9);
+      for (let i = 0; i < (dirty ? 14 : 7); i += 1) glow.emit(cabin.washAt.x, cabin.washAt.y + 0.12, cabin.washAt.z, (Math.random() - 0.5) * 1.3, 0.6 + Math.random(), (Math.random() - 0.5) * 1.3, 0.7, 0.022, color.r, color.g, color.b, -3.4);
       if (!dirty) return;
       washes += 1;
       score += 2;
-      for (let i = 0; i < 14; i += 1) glow.emit(cabin.washAt.x, cabin.washAt.y + 0.12, cabin.washAt.z, (Math.random() - 0.5) * 1.3, 0.6 + Math.random(), (Math.random() - 0.5) * 1.3, 0.7, 0.022, color.r, color.g, color.b, -3.4);
       if (washes % 3 === 1) maybe(pick(words.WASHED), 1);
     },
   });
@@ -492,10 +507,33 @@ function setup(kit: Kit): Game {
     return best;
   };
 
+  const viewSize = new THREE.Vector2();
+  /** 1 while one of the kit's panels covers the middle of the view. It comes on gently as the painting is hung. */
+  const panelled = (): number => (mode === 'title' || mode === 'rest' ? 1 : mode === 'play' ? 0 : kit.reducedMotion ? 1 : smooth(HANG_SECONDS - 3, HANG_SECONDS - 0.2, hang));
+  /** How far up the view is moved, in heights of the view. 0 is not moved. */
+  let raised = 0;
   const viewAngle = (): void => {
-    const want = camera.aspect >= 1 ? 62 : clamp(THREE.MathUtils.radToDeg(2 * Math.atan(0.424 / camera.aspect)), 62, 82);
-    if (Math.abs(camera.fov - want) > 0.05) { camera.fov = want; camera.updateProjectionMatrix(); }
+    let want = camera.aspect >= 1 ? 62 : clamp(THREE.MathUtils.radToDeg(2 * Math.atan(0.424 / camera.aspect)), 62, 82);
+    let lift = 0;
+    // Upright, the kit's panels stand in the middle and leave a strip above them. The easel and the valley, and
+    // in the evening the painting, go into that strip: the lens is moved up, not tilted, so the walls stay straight.
+    const k = camera.aspect < 1 ? panelled() : 0;
+    if (k > 0) {
+      const { x: w, y: h } = kit.renderer.getSize(viewSize);
+      const strip = clamp((h - 563) / 2, 110, h * 0.3);
+      const frame = mode === 'title' ? TITLE : EVENING;
+      const unit = Math.min(strip * frame.unit, w * 0.95); // pixels for a slope of one
+      want = mix(want, THREE.MathUtils.radToDeg(2 * Math.atan(h / 2 / unit)), k);
+      lift = k * (0.5 - (strip * frame.level) / h);
+    }
+    if (Math.abs(camera.fov - want) < 0.05 && Math.abs(raised - lift) < 0.001) return;
+    camera.fov = want;
+    raised = lift;
+    // Both of these work the projection out again.
+    if (lift > 0) camera.setViewOffset(camera.aspect, 1, 0, lift, camera.aspect, 1); else camera.clearViewOffset();
   };
+  /** Where the easel shortcut ends. An upright view is narrow, so it stops a step back, where the whole canvas shows. */
+  const easelZ = (): number => SPOT.z + (camera.aspect < 1 ? 0.35 : 0);
 
   const toEasel = (): void => {
     if (glide > 0) return;
@@ -517,11 +555,11 @@ function setup(kit: Kit): Game {
       glide += dt / (blinkOut ? 0.6 : 0.85);
       if (blinkOut) {
         kit.renderer.toneMappingExposure = EXPOSURE * clamp(Math.abs(glide - 0.5) * 2.2 - 0.1, 0, 1);
-        if (was < 0.5 && glide >= 0.5) { player.set(SPOT.x, 0, SPOT.z); yaw = 0; pitch = -0.38; eyeHeight = EYE; }
+        if (was < 0.5 && glide >= 0.5) { player.set(SPOT.x, 0, easelZ()); yaw = 0; pitch = -0.38; eyeHeight = EYE; }
       } else {
         const k = smooth(0, 1, glide);
         player.x = mix(glideFrom.x, SPOT.x, k);
-        player.z = mix(glideFrom.y, SPOT.z, k);
+        player.z = mix(glideFrom.y, easelZ(), k);
         yaw = mix(glideFrom.z, 0, k);
         pitch = mix(glideFrom.w, -0.38, k);
       }
@@ -573,6 +611,8 @@ function setup(kit: Kit): Game {
     if (at === 'jar') return cabin.jarAt;
     if (at === 'palette') return cabin.pigments[(Math.floor(clock) * 3) % cabin.pigments.length];
     if (at === '') return null;
+    // Far too distant to glint itself: a few sparks between the player and it show the way to look.
+    if (at === 'bow') return toward.copy(weather.bowAt).sub(camera.position).setLength(2.4).add(camera.position);
     let best: THREE.Vector3 | null = null;
     let least = 120;
     for (const s of wild) {
@@ -597,7 +637,7 @@ function setup(kit: Kit): Game {
     clock += dt;
     const calm = kit.reducedMotion;
     kit.renderer.getDrawingBufferSize(buffer);
-    weather.update(dt, day, made.cloud, camera, buffer.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), calm);
+    weather.update(dt, day, made.cloud, mode === 'play' && aims.wants('rainbow'), camera, buffer.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), calm);
     valley.setTime(day, clock, scene, weather.rain, weather.damp);
     const dusk = valley.light.dusk;
     stoke = Math.max(0, stoke - dt * 0.12);
@@ -664,9 +704,10 @@ function setup(kit: Kit): Game {
   /** Looks at the painting on the wall. `k` runs 0 to 1 from wherever the player was. */
   const wallView = (k: number, sway: number): void => {
     const tall = camera.aspect < 1;
-    looker.position.set(WALL_AT.x + (tall ? 0 : 1.62) + Math.sin(sway * 0.17) * 0.06, 1.68, WALL_AT.z - (tall ? 3.5 : 2.9));
+    viewAngle();
+    looker.position.set(WALL_AT.x + (tall ? 0 : 1.62) + (kit.reducedMotion ? 0 : Math.sin(sway * 0.17) * 0.06), 1.68, WALL_AT.z - (tall ? 3.5 : 2.9));
     // The kit's end panel stands on the left of a wide view and over most of a tall one.
-    looker.lookAt(WALL_AT.x + (tall ? 0 : 1.62), tall ? 1.35 : 1.72, WALL_AT.z);
+    looker.lookAt(WALL_AT.x + (tall ? 0 : 1.62), tall ? mix(1.35, 1.68, panelled()) : 1.72, WALL_AT.z);
     looker.rotateY(Math.PI);
     if (k >= 1) { camera.position.copy(looker.position); camera.quaternion.copy(looker.quaternion); return; }
     camera.position.lerpVectors(fromPosition, looker.position, k);
@@ -695,15 +736,16 @@ function setup(kit: Kit): Game {
   const finish = (): void => {
     keepPainting();
     mode = 'rest';
-    const n = painted();
-    const things = n === 1 ? '1 thing' : `${n} things`;
+    // What is on the canvas, whether a brush or an acorn put it there.
+    const n = painting.things.length;
+    const subjects = n === 1 ? '1 subject' : `${n} subjects`;
     const met = aims.met;
     kit.end({
       won: true,
       title: n > 0 ? 'Your painting is on the wall' : 'A quiet day by the window',
-      reason: n > 0 ? 'The sun is down, the lamp is lit, and everything you painted is still standing out there in the valley.' : 'The sun is down and the lamp is lit. The valley will be there whenever you feel like painting it.',
+      reason: n > 0 ? 'The sun is down, the lamp is lit, and everything in your painting is still standing out there in the valley.' : 'The sun is down and the lamp is lit. The valley will be there whenever you feel like painting it.',
       results: [
-        { label: 'Painted', value: n > 0 ? things : 'Open sky' },
+        { label: 'Painted', value: n > 0 ? subjects : 'Open sky' },
         { label: 'Small aims', value: `${met} of ${aims.list.length}` },
         { label: 'Trees planted', value: String(planted) },
         { label: 'Animals that came', value: String(friends.many) },
@@ -732,6 +774,7 @@ function setup(kit: Kit): Game {
     squirrel.reset();
     bob.begin(season);
     lying.length = 0;
+    nutsMoved = true;
     saplings.length = 0;
     wild.length = garden.lanterns.length;
     garden.begin();
@@ -759,6 +802,7 @@ function setup(kit: Kit): Game {
       hangGallery();
       blank();
       mode = 'play';
+      viewAngle();
       elapsed = 0;
       lamp = false;
       hang = 0;
@@ -789,7 +833,7 @@ function setup(kit: Kit): Game {
       rained = false;
       geese = false;
       shownHour = '';
-      aims.begin(daysPainted());
+      aims.begin(daysPainted(), season === 'winter');
       for (const k of KINDS) made[k] = 0;
       for (const [x, z] of [[3.1, -9.4], [5.6, -12.5], [1.6, -15]]) dropNut(x, z, false);
       player.set(1.5, 0, 1.9);
@@ -938,6 +982,7 @@ function setup(kit: Kit): Game {
           const n = lying[i];
           if (n.age < 2.5 || acorns >= POCKET || Math.hypot(n.x - player.x, n.z - player.z) > 1.15) continue;
           lying.splice(i, 1);
+          nutsMoved = true;
           acorns += 1;
           found += 1;
           score += 10;
@@ -982,10 +1027,10 @@ function setup(kit: Kit): Game {
       if (hour !== shownHour) { kit.hud.meter('day', hour, null); shownHour = hour; }
       kit.hud.meter('day', hour, day);
       kit.hud.counter('aims', 'Aims', `${aims.met}/${aims.list.length}`);
-      kit.hud.counter('painted', 'Painted', String(painted()));
+      kit.hud.counter('painted', 'Painted', String(painting.things.length));
       kit.hud.counter('acorns', 'Acorns', String(acorns));
       kit.hud.counter('petals', 'Petals', String(petals));
-      drawOverlay(kit, { brush, load, prompt, paintPrompt: canvasSpot !== null, device: input.device, aims: aims.list, calm: kit.reducedMotion, atEasel: painted() > 0 && glide === 0 && Math.hypot(player.x - SPOT.x, player.z - SPOT.z) < 0.7 && Math.cos(yaw) > 0.5 && pitch < 0 });
+      drawOverlay(kit, { brush, load, prompt, paintPrompt: canvasSpot !== null, device: input.device, aims: aims.list, calm: kit.reducedMotion, begun: painted() > 0, atEasel: glide === 0 && Math.hypot(player.x - SPOT.x, player.z - SPOT.z) < 0.7 && Math.cos(yaw) > 0.5 && pitch < 0 });
 
       if (day >= 1) beginHang();
     },
@@ -998,6 +1043,13 @@ function setup(kit: Kit): Game {
         return;
       }
       const sway = kit.reducedMotion ? 0 : clock * 0.09;
+      viewAngle();
+      if (camera.aspect < 1) {
+        camera.position.set(SPOT.x - 0.35 + Math.sin(sway) * 0.12, 1.72, CANVAS_AT.z + 3);
+        camera.rotation.set(0, 0, 0);
+        live(dt, elapsed > 0 ? elapsed / length : 0.3);
+        return;
+      }
       camera.position.set(3.1 + Math.sin(sway) * 0.35, 1.72, 2.7);
       looker.position.copy(camera.position);
       looker.lookAt(-7.4 + Math.sin(sway * 0.7) * 0.4, 1.25, -4);

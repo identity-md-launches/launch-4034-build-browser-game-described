@@ -15,16 +15,14 @@ export interface BrushInfo {
   /** What it paints. */
   paints: string;
   head: 'fan' | 'round' | 'flat' | 'knife' | 'fine';
-  /** The most of this the valley holds. After that the oldest one moves. */
-  most: number;
 }
 export const BRUSHES: BrushInfo[] = [
-  { kind: 'fir', brush: 'Fan brush', paints: 'Fir trees', head: 'fan', most: 90 },
-  { kind: 'leaf', brush: 'Round brush', paints: 'Leafy trees', head: 'round', most: 80 },
-  { kind: 'cloud', brush: 'Blending brush', paints: 'Clouds', head: 'flat', most: 30 },
-  { kind: 'mountain', brush: 'Palette knife', paints: 'Mountains', head: 'knife', most: 16 },
-  { kind: 'cabin', brush: 'Flat brush', paints: 'Little cabins', head: 'flat', most: 14 },
-  { kind: 'flower', brush: 'Fine brush', paints: 'Wildflowers', head: 'fine', most: 70 },
+  { kind: 'fir', brush: 'Fan brush', paints: 'Fir trees', head: 'fan' },
+  { kind: 'leaf', brush: 'Round brush', paints: 'Leafy trees', head: 'round' },
+  { kind: 'cloud', brush: 'Blending brush', paints: 'Clouds', head: 'flat' },
+  { kind: 'mountain', brush: 'Palette knife', paints: 'Mountains', head: 'knife' },
+  { kind: 'cabin', brush: 'Flat brush', paints: 'Little cabins', head: 'flat' },
+  { kind: 'flower', brush: 'Fine brush', paints: 'Wildflowers', head: 'fine' },
 ];
 export const KINDS: Kind[] = BRUSHES.map((b) => b.kind);
 
@@ -46,6 +44,8 @@ export interface Thing {
   mist: boolean;
   /** Painted with petal paint, so it glows as the light goes. */
   shine: boolean;
+  /** Came from an acorn, and whether it has grown up. Its size is its own, not the canvas's. */
+  sown: 'no' | 'young' | 'grown';
 }
 
 export const MOUNTAIN_AT = 236;
@@ -64,6 +64,11 @@ export function naturalColor(kind: Kind, season: Season, r: number): THREE.Color
   if (kind === 'cabin') return new THREE.Color(0x8a5a36);
   return new THREE.Color(0x8496ad);
 }
+
+/** How tall a planted tree gets. */
+export const sownSize = (seed: number): number => 4 + (seed % 5) * 0.35;
+/** How much of that a sapling shows on the canvas. */
+export const YOUNG = 0.22;
 
 /** One dab. `paint` is the mixture on the brush, or null when the brush is clean. */
 export function makeThing(kind: Kind, u: number, v: number, seed: number, paint: THREE.Color | null, season: Season): Thing {
@@ -100,46 +105,5 @@ export function makeThing(kind: Kind, u: number, v: number, seed: number, paint:
       if (island) pos.y = -5.75;
     }
   }
-  return { kind, u, v, seed, color, mixed: paint !== null, pos, size, distance, island, mist, shine: false };
-}
-
-// ---- remembering a painting ---------------------------------------------------
-// The kit keeps sixteen short texts for a game. A dab is five letters: what and
-// which seed, across, down, and the colour in two.
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const PER_PAGE = 23;
-export const PAGES = 3;
-
-export function writeRecipe(things: Thing[], season: Season): string[] {
-  const pages: string[] = [];
-  const kept = things.slice(-PER_PAGE * PAGES);
-  for (let page = 0; page < PAGES; page += 1) {
-    let text = LETTERS[season === 'summer' ? 0 : season === 'autumn' ? 1 : 2];
-    for (const t of kept.slice(page * PER_PAGE, (page + 1) * PER_PAGE)) {
-      const c = t.color.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
-      const bits = Math.round(clamp(c.r, 0, 1) * 15) * 256 + Math.round(clamp(c.g, 0, 1) * 15) * 16 + Math.round(clamp(c.b, 0, 1) * 15);
-      text += LETTERS[KINDS.indexOf(t.kind) * 10 + (t.seed % 10)] + LETTERS[Math.round(clamp(t.u, 0, 1) * 63)] + LETTERS[Math.round(clamp(t.v, 0, 1) * 63)] + LETTERS[bits >> 6] + LETTERS[bits & 63];
-    }
-    pages.push(text);
-  }
-  return pages;
-}
-
-export function readRecipe(pages: string[]): { season: Season; things: Thing[] } {
-  let season: Season = 'summer';
-  const things: Thing[] = [];
-  for (const text of pages) {
-    const s = LETTERS.indexOf(text.charAt(0));
-    season = s === 1 ? 'autumn' : s === 2 ? 'winter' : 'summer';
-    for (let i = 1; i + 4 < text.length; i += 5) {
-      const n = [0, 1, 2, 3, 4].map((k) => LETTERS.indexOf(text.charAt(i + k)));
-      const kind = KINDS[Math.floor(n[0] / 10)];
-      if (!kind || n.some((x) => x < 0)) continue;
-      const thing = makeThing(kind, n[1] / 63, n[2] / 63, (n[0] % 10) + 10 * things.length, null, season);
-      const bits = n[3] * 64 + n[4];
-      thing.color.setRGB(((bits >> 8) & 15) / 15, ((bits >> 4) & 15) / 15, (bits & 15) / 15, THREE.SRGBColorSpace);
-      things.push(thing);
-    }
-  }
-  return { season, things };
+  return { kind, u, v, seed, color, mixed: paint !== null, pos, size, distance, island, mist, shine: false, sown: 'no' };
 }

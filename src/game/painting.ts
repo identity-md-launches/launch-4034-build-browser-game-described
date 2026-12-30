@@ -3,6 +3,7 @@
 // a far hill never covers a near tree, whatever order they were painted in.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import { SMALL, type Small } from './album';
 import { LOOKS, type Season } from './colour';
 import { groundThrough, lakeDepth, toCanvas } from './place';
 import { MOUNTAIN_FOOT, type Thing } from './things';
@@ -72,7 +73,7 @@ export class Painting {
   private season: Season = 'summer';
   private dirty = true;
 
-  constructor(kit: Kit, width: number) {
+  constructor(private readonly kit: Kit, width: number) {
     this.w = width;
     this.h = Math.round(width / 1.5);
     const canvas = kit.canvas2d(this.w, this.h);
@@ -105,6 +106,48 @@ export class Painting {
   fill(things: Thing[]): void {
     for (const t of things) this.dab(t);
     this.finish();
+  }
+
+  /** The whole canvas as a small picture: the average color of each cell. */
+  small(): Small {
+    const dots = this.top.getImageData(0, 0, this.w, this.h).data;
+    const sums = new Float64Array(SMALL.cols * SMALL.rows * 3);
+    const counts = new Float64Array(SMALL.cols * SMALL.rows);
+    for (let y = 0; y < this.h; y += 1) for (let x = 0; x < this.w; x += 1) {
+      const cell = Math.floor((y * SMALL.rows) / this.h) * SMALL.cols + Math.floor((x * SMALL.cols) / this.w);
+      const i = (y * this.w + x) * 4;
+      counts[cell] += 1;
+      for (let k = 0; k < 3; k += 1) sums[cell * 3 + k] += dots[i + k];
+    }
+    return Array.from(sums, (sum, i) => sum / counts[Math.floor(i / 3)]);
+  }
+
+  /** Paints from a small picture, in broad strokes that take their color from it. */
+  show(small: Small): void {
+    this.things.length = 0;
+    this.strokes = [];
+    for (const ctx of this.layers) ctx.clearRect(0, 0, this.w, this.h);
+    const tiny = this.kit.canvas2d(SMALL.cols, SMALL.rows).getContext('2d') as CanvasRenderingContext2D;
+    for (let i = 0; i < SMALL.cols * SMALL.rows; i += 1) {
+      tiny.fillStyle = `rgb(${Math.round(small[i * 3])},${Math.round(small[i * 3 + 1])},${Math.round(small[i * 3 + 2])})`;
+      tiny.fillRect(i % SMALL.cols, Math.floor(i / SMALL.cols), 1, 1);
+    }
+    const ctx = this.layers[0];
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(tiny.canvas, 0, 0, this.w, this.h);
+    // A soft ground from the cells, then two rows of strokes to a cell, each in the color of its own cell.
+    const rand = makeRng(41);
+    const color = new THREE.Color();
+    const cell = this.w / SMALL.cols;
+    const step = cell / 2;
+    for (let y = step / 2; y < this.h; y += step) for (let x = step / 2; x < this.w; x += step) {
+      const i = (Math.min(SMALL.rows - 1, Math.floor(y / cell)) * SMALL.cols + Math.min(SMALL.cols - 1, Math.floor(x / cell))) * 3;
+      color.setRGB(small[i] / 255, small[i + 1] / 255, small[i + 2] / 255, THREE.SRGBColorSpace);
+      const angle = (noise(x / step / 5, y / step / 5) - 0.5) * 2;
+      const long = step * 1.25;
+      pull(ctx, x - Math.cos(angle) * long * 0.5, y - Math.sin(angle) * long * 0.5, long, step * 0.85, angle, color, 1, 0.75, rand);
+    }
+    this.compose();
   }
 
   finish(): void {

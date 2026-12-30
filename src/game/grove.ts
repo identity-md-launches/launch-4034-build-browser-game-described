@@ -1,6 +1,7 @@
 // The painted things as solid things: firs, leafy trees, clouds, mountains,
 // cabins and wildflowers. Each kind is a few instanced meshes; a new one grows
-// out of the ground over a moment.
+// out of the ground over a moment. When a batch of meshes is full another is
+// made, so nothing the player has painted ever gives up its place.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import type { Season } from './colour';
@@ -10,6 +11,8 @@ import { MOUNTAIN_FOOT, type Kind, type Thing } from './things';
 import { clamp, fbm, join, lumpy, makeRng, noise, tint } from './util';
 
 interface Part { mesh: THREE.InstancedMesh; tinted: boolean }
+/** Makes the meshes for the next batch. `more` is false for the first one. */
+type MakeBatch = (more: boolean) => Part[];
 interface Grown { thing: Thing; age: number; turn: number; matrix: THREE.Matrix4 }
 
 const GROW = 1.5;
@@ -22,21 +25,28 @@ const tone = new THREE.Color();
 
 class Grove {
   readonly grown: Grown[] = [];
-  private next = 0;
+  private readonly batches: Part[][] = [];
   private moving = false;
   /** Everything in the grove a little larger, for flowers after rain. */
   private swell = 1;
   private lift = 1;
 
-  constructor(readonly parts: Part[], private readonly cap: number, private readonly shape: (t: Thing, k: number, out: THREE.Vector3) => void, private readonly seconds = GROW) {
-    for (const p of parts) { p.mesh.count = 0; p.mesh.frustumCulled = false; }
+  constructor(private readonly make: MakeBatch, private readonly cap: number, private readonly shape: (t: Thing, k: number, out: THREE.Vector3) => void, private readonly seconds = GROW) { this.batch(0); }
+
+  /** The meshes that hold batch `n`, made when first needed and kept for the next day. */
+  private batch(n: number): Part[] {
+    while (this.batches.length <= n) {
+      const parts = this.make(this.batches.length > 0);
+      for (const p of parts) { p.mesh.count = 0; p.mesh.frustumCulled = false; }
+      this.batches.push(parts);
+    }
+    return this.batches[n];
   }
 
   clear(): void {
     this.grown.length = 0;
-    this.next = 0;
     this.lift = 1;
-    for (const p of this.parts) p.mesh.count = 0;
+    for (const parts of this.batches) for (const p of parts) p.mesh.count = 0;
   }
 
   fill(swell: number): void { if (Math.abs(swell - this.swell) > 0.004) { this.swell = swell; this.moving = true; for (const g of this.grown) if (g.age > this.seconds) g.age = this.seconds; } }
@@ -45,26 +55,23 @@ class Grove {
   shine(lift: number): void {
     if (Math.abs(lift - this.lift) < 0.03) return;
     this.lift = lift;
-    this.grown.forEach((g, slot) => {
+    this.grown.forEach((g, i) => {
       if (!g.thing.shine) return;
-      for (const p of this.parts) if (p.tinted) { p.mesh.setColorAt(slot, tone.copy(g.thing.color).addScalar(0.06).multiplyScalar(lift)); if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true; }
+      for (const p of this.batches[Math.floor(i / this.cap)]) if (p.tinted) { p.mesh.setColorAt(i % this.cap, tone.copy(g.thing.color).addScalar(0.06).multiplyScalar(lift)); if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true; }
     });
   }
 
-  /** Returns the thing that gave up its place, once the grove is full. */
-  add(thing: Thing, still: boolean): Thing | null {
-    const slot = this.grown.length < this.cap ? this.grown.length : this.next;
-    this.next = (slot + 1) % this.cap;
-    const gone = this.grown.length > slot ? this.grown[slot].thing : null;
-    this.grown[slot] = { thing, age: still ? this.seconds : 0, turn: thing.kind === 'cabin' ? ((thing.seed % 7) - 3) * 0.16 : thing.kind === 'cloud' ? ((thing.seed % 7) - 3) * 0.12 : thing.kind === 'mountain' ? (thing.seed % 13) * 0.48 : (thing.seed * 2.399) % 6.28, matrix: new THREE.Matrix4() };
-    for (const p of this.parts) {
-      p.mesh.count = this.grown.length;
+  add(thing: Thing, still: boolean): void {
+    const i = this.grown.length;
+    const slot = i % this.cap;
+    this.grown.push({ thing, age: still ? this.seconds : 0, turn: thing.kind === 'cabin' ? ((thing.seed % 7) - 3) * 0.16 : thing.kind === 'cloud' ? ((thing.seed % 7) - 3) * 0.12 : thing.kind === 'mountain' ? (thing.seed % 13) * 0.48 : (thing.seed * 2.399) % 6.28, matrix: new THREE.Matrix4() });
+    for (const p of this.batch(Math.floor(i / this.cap))) {
+      p.mesh.count = slot + 1;
       p.mesh.setColorAt(slot, p.tinted ? thing.color : white);
       if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true;
     }
     if (thing.shine) this.lift = 0;
     this.moving = true;
-    return gone;
   }
 
   private readonly at = new THREE.Vector3();
@@ -90,9 +97,28 @@ class Grove {
       if (drift > 0) { this.at.x += Math.sin(clock * 0.03 + g.thing.seed) * drift * (g.thing.mist ? 0.15 : 1); this.at.y += Math.sin(clock * 0.11 + g.thing.seed * 2) * drift * 0.05; }
       this.spin.setFromAxisAngle(Grove.axis, g.turn);
       g.matrix.compose(this.at, this.spin, this.scale);
-      for (const p of this.parts) p.mesh.setMatrixAt(i, g.matrix);
+      for (const p of this.batches[Math.floor(i / this.cap)]) { p.mesh.setMatrixAt(i % this.cap, g.matrix); p.mesh.instanceMatrix.needsUpdate = true; }
     });
-    for (const p of this.parts) p.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/** Shapes laid down once and left there: the dark patches and the islands. It grows by whole batches too. */
+class Laid {
+  private readonly meshes: THREE.InstancedMesh[] = [];
+  private count = 0;
+
+  constructor(private readonly make: () => THREE.InstancedMesh, private readonly cap: number) {}
+
+  clear(): void { this.count = 0; for (const m of this.meshes) m.count = 0; }
+
+  add(matrix: THREE.Matrix4): void {
+    const n = Math.floor(this.count / this.cap);
+    if (n === this.meshes.length) { const made = this.make(); made.frustumCulled = false; this.meshes.push(made); }
+    const slot = this.count % this.cap;
+    this.meshes[n].setMatrixAt(slot, matrix);
+    this.meshes[n].count = slot + 1;
+    this.meshes[n].instanceMatrix.needsUpdate = true;
+    this.count += 1;
   }
 }
 
@@ -165,12 +191,13 @@ function firShape(snow: boolean): THREE.BufferGeometry {
   return join(parts);
 }
 
-function crownShape(): THREE.BufferGeometry {
+/** `fine` is how smooth each clump is. Batches after the first are plainer: by then the wood is thick. */
+function crownShape(fine: number): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const rand = makeRng(21);
   const blobs: Array<[number, number, number, number]> = [[0, 0.72, 0, 0.26], [0.2, 0.62, 0.05, 0.19], [-0.19, 0.6, 0.08, 0.2], [0.04, 0.58, -0.2, 0.19], [-0.05, 0.6, 0.21, 0.18], [0.1, 0.86, -0.04, 0.16], [-0.12, 0.8, -0.08, 0.17]];
   for (const [x, y, z, r] of blobs) {
-    const g = lumpy(new THREE.IcosahedronGeometry(r, 3), 0.75, 11, Math.floor(rand() * 90));
+    const g = lumpy(new THREE.IcosahedronGeometry(r, fine), 0.75, 11, Math.floor(rand() * 90));
     const p = g.attributes.position;
     const color = new Float32Array(p.count * 3);
     for (let n = 0; n < p.count; n += 1) {
@@ -280,7 +307,7 @@ function cabinShapes(): { walls: THREE.BufferGeometry; roof: THREE.BufferGeometr
   return { walls: join(walls), roof: join(roof), rest: join(rest), glass: join(glass) };
 }
 
-function flowerShapes(): { heads: THREE.BufferGeometry; stems: THREE.BufferGeometry } {
+function flowerShapes(eye: number): { heads: THREE.BufferGeometry; stems: THREE.BufferGeometry } {
   const heads: THREE.BufferGeometry[] = [];
   const stems: THREE.BufferGeometry[] = [];
   const rand = makeRng(12);
@@ -302,7 +329,7 @@ function flowerShapes(): { heads: THREE.BufferGeometry; stems: THREE.BufferGeome
       const petal = new THREE.CircleGeometry(0.0165, 5).scale(1.35, 0.85, 1).translate(0.0235, 0, 0).rotateX(-Math.PI / 2).rotateZ(0.32).rotateY(n * 1.0472);
       heads.push(tint(petal.applyMatrix4(lean), new THREE.Color().setScalar(shade * (n % 2 ? 1 : 0.92))));
     }
-    heads.push(tint(new THREE.IcosahedronGeometry(0.0095, 1).applyMatrix4(lean).translate(0, 0.004, 0), 0xffd76a));
+    heads.push(tint(new THREE.IcosahedronGeometry(0.0095, eye).applyMatrix4(lean).translate(0, 0.004, 0), 0xffd76a));
   }
   const [head, stem] = [join(heads), join(stems)];
   // Small enough to be lit as the meadow is.
@@ -315,15 +342,14 @@ export class Groves {
   private readonly groves: Record<Kind, Grove>;
   /** Trees that came up from planted acorns. */
   private readonly oaks: Grove;
-  private readonly fir: { summer: THREE.InstancedMesh; winter: THREE.InstancedMesh };
+  private readonly firs: Array<{ mesh: THREE.InstancedMesh; snow: boolean }> = [];
+  private snowy = false;
   private readonly glass: THREE.MeshStandardMaterial;
   private readonly roof: THREE.MeshStandardMaterial;
   private readonly cloudMaterial: THREE.MeshStandardMaterial;
-  private readonly patches: THREE.InstancedMesh;
-  private readonly mounds: THREE.InstancedMesh;
+  private readonly patches: Laid;
+  private readonly mounds: Laid;
   private readonly moundMaterial: THREE.MeshStandardMaterial;
-  private patchCount = 0;
-  private moundCount = 0;
   private readonly wind = { value: 0 };
   private readonly through = { value: new THREE.Color() };
   private readonly foot = { value: new THREE.Color() };
@@ -353,10 +379,14 @@ export class Groves {
     const even = (t: Thing, k: number, out: THREE.Vector3): void => { out.setScalar(t.size * k); };
 
     const firMaterial = leafy(0.92);
-    const summer = make(firShape(false), firMaterial, 90, true, true);
-    const winter = make(firShape(true), firMaterial, 90, true, true);
-    this.fir = { summer: summer.mesh, winter: winter.mesh };
-    const firTrunk = make(new THREE.CylinderGeometry(0.018, 0.034, 0.5, 7).translate(0, 0.25, 0), bark, 90, true, false);
+    const firGreen = firShape(false);
+    const firWhite = firShape(true);
+    const firTrunk = new THREE.CylinderGeometry(0.018, 0.034, 0.5, 7).translate(0, 0.25, 0);
+    const firBatch: MakeBatch = () => {
+      const parts = [make(firGreen, firMaterial, 90, true, true), make(firWhite, firMaterial, 90, true, true), make(firTrunk, bark, 90, true, false)];
+      parts.slice(0, 2).forEach(({ mesh }, i) => { this.firs.push({ mesh, snow: i === 1 }); mesh.visible = this.snowy === (i === 1); });
+      return parts;
+    };
     const trunk = join([new THREE.CylinderGeometry(0.022, 0.045, 0.6, 8).translate(0, 0.3, 0), new THREE.CylinderGeometry(0.01, 0.018, 0.3, 6).translate(0, 0.15, 0).rotateZ(0.6).translate(0, 0.36, 0), new THREE.CylinderGeometry(0.01, 0.018, 0.3, 6).translate(0, 0.15, 0).rotateZ(-0.65).translate(0, 0.33, 0)]);
     this.cloudMaterial = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, map: tex.puff, emissive: 0xffffff, emissiveIntensity: 0.2, transparent: true, depthWrite: false });
     this.cloudMaterial.onBeforeCompile = (shader) => {
@@ -385,44 +415,48 @@ vec3 nonPerturbedNormal = normal;`);
     const plain = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true, map: tex.wood, bumpMap: tex.wood, bumpScale: 1.5 });
     this.roof = new THREE.MeshStandardMaterial({ color: 0x5d463c, roughness: 0.88, vertexColors: true, map: tex.wood, bumpMap: tex.wood, bumpScale: 1.5 });
     this.glass = new THREE.MeshStandardMaterial({ color: 0x2c2a26, roughness: 0.25, map: tex.fleck, emissive: 0xffb04a, emissiveIntensity: 0.5 });
-    const f = flowerShapes();
-    const crown = crownShape();
+    const flowers = [flowerShapes(1), flowerShapes(0)];
+    const crowns = [crownShape(3), crownShape(2)];
+    const cloud = cloudShape();
+    const mountain = mountainShape();
     const leaves = leafy(0.85);
     const petal = leafy(0.7);
     this.groves = {
-      fir: new Grove([summer, winter, firTrunk], 90, (t, k, out) => out.set(t.size * k * 1.05, t.size * k, t.size * k * 1.05)),
-      leaf: new Grove([make(crown, leaves, 80, true, true), make(trunk, bark, 80, true, false)], 80, (t, k, out) => out.set(t.size * k * 1.12, t.size * k, t.size * k * 1.12)),
-      cloud: new Grove([make(cloudShape(), this.cloudMaterial, 30, false, true)], 30, (t, k, out) => out.set(t.size * k, t.size * k * (t.mist ? 0.4 : 0.72), t.size * k * 0.8)),
-      mountain: new Grove([make(mountainShape(), rock, 16, false, true)], 16, (t, k, out) => out.set(t.size * (0.5 + 0.5 * k), t.size * k, t.size * (0.5 + 0.5 * k) * 0.8)),
-      cabin: new Grove([make(c.walls, log, 14, true, true), make(c.roof, this.roof, 14, true, false), make(c.rest, plain, 14, true, false), make(c.glass, this.glass, 14, false, false)], 14, even),
-      flower: new Grove([make(f.heads, petal, 70, false, true), make(f.stems, petal, 70, false, false)], 70, (t, k, out) => out.set(t.size * k, t.size * k * 1.15, t.size * k)),
+      fir: new Grove(firBatch, 90, (t, k, out) => out.set(t.size * k * 1.05, t.size * k, t.size * k * 1.05)),
+      leaf: new Grove((more) => [make(crowns[more ? 1 : 0], leaves, 80, true, true), make(trunk, bark, 80, true, false)], 80, (t, k, out) => out.set(t.size * k * 1.12, t.size * k, t.size * k * 1.12)),
+      cloud: new Grove(() => [make(cloud, this.cloudMaterial, 30, false, true)], 30, (t, k, out) => out.set(t.size * k, t.size * k * (t.mist ? 0.4 : 0.72), t.size * k * 0.8)),
+      mountain: new Grove(() => [make(mountain, rock, 16, false, true)], 16, (t, k, out) => out.set(t.size * (0.5 + 0.5 * k), t.size * k, t.size * (0.5 + 0.5 * k) * 0.8)),
+      cabin: new Grove(() => [make(c.walls, log, 14, true, true), make(c.roof, this.roof, 14, true, false), make(c.rest, plain, 14, true, false), make(c.glass, this.glass, 14, false, false)], 14, even),
+      flower: new Grove((more) => [make(flowers[more ? 1 : 0].heads, petal, 70, false, true), make(flowers[more ? 1 : 0].stems, petal, 70, false, false)], 70, (t, k, out) => out.set(t.size * k, t.size * k * 1.15, t.size * k)),
     };
 
-    this.oaks = new Grove([make(crown, leaves, 24, true, true), make(trunk, bark, 24, true, false)], 24, (t, k, out) => out.set(t.size * k * 1.2, t.size * k * 1.25, t.size * k * 1.2), OAK_GROW);
+    this.oaks = new Grove(() => [make(crowns[0], leaves, 24, true, true), make(trunk, bark, 24, true, false)], 24, (t, k, out) => out.set(t.size * k * 1.2, t.size * k * 1.25, t.size * k * 1.2), OAK_GROW);
 
     const patchMaterial = new THREE.MeshBasicMaterial({ map: tex.patch, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.patches = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), patchMaterial, 220);
-    this.patches.count = 0;
-    this.patches.frustumCulled = false;
-    this.group.add(this.patches);
+    const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    this.patches = new Laid(() => {
+      const mesh = new THREE.InstancedMesh(flat, patchMaterial, 220);
+      this.group.add(mesh);
+      return mesh;
+    }, 220);
     this.moundMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, map: tex.ground, bumpMap: tex.ground, bumpScale: 3 });
-    this.mounds = new THREE.InstancedMesh(lumpy(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0.4, 2, 5), this.moundMaterial, 40);
-    this.mounds.count = 0;
-    this.mounds.receiveShadow = true;
-    this.mounds.frustumCulled = false;
-    this.group.add(this.mounds);
+    const mound = lumpy(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0.4, 2, 5);
+    this.mounds = new Laid(() => {
+      const mesh = new THREE.InstancedMesh(mound, this.moundMaterial, 40);
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      return mesh;
+    }, 40);
   }
 
   clear(season: Season, grass: THREE.Color, far: THREE.Color): void {
     this.foot.value.copy(far);
     this.roof.color.set(season === 'winter' ? 0xf0f5fb : 0x5d463c);
-    this.fir.summer.visible = season !== 'winter';
-    this.fir.winter.visible = season === 'winter';
+    this.snowy = season === 'winter';
+    for (const f of this.firs) f.mesh.visible = f.snow === this.snowy;
     for (const g of [this.groves.fir, this.groves.leaf, this.groves.cloud, this.groves.mountain, this.groves.cabin, this.groves.flower, this.oaks]) g.clear();
-    this.patchCount = 0;
-    this.moundCount = 0;
-    this.patches.count = 0;
-    this.mounds.count = 0;
+    this.patches.clear();
+    this.mounds.clear();
     this.moundMaterial.color.copy(grass);
   }
 
@@ -433,10 +467,9 @@ vec3 nonPerturbedNormal = normal;`);
   get flowers(): Thing[] { return this.groves.flower.grown.map((g) => g.thing); }
   get shining(): Thing[] { return [this.groves.fir, this.groves.leaf, this.groves.cloud, this.groves.mountain, this.groves.cabin, this.groves.flower, this.oaks].flatMap((g) => g.grown.filter((x) => x.thing.shine).map((x) => x.thing)); }
 
-  add(t: Thing, still: boolean): Thing | null {
-    const gone = this.groves[t.kind].add(t, still);
+  add(t: Thing, still: boolean): void {
+    this.groves[t.kind].add(t, still);
     this.ground(t);
-    return gone;
   }
 
   /** The dark patch under a thing, and the island under one that stands in the lake. */
@@ -449,20 +482,12 @@ vec3 nonPerturbedNormal = normal;`);
       if (t.island) normal.set(0, 1, 0);
       const w = t.size * (t.kind === 'cabin' ? 1.9 : 1.05);
       m.compose(new THREE.Vector3(t.pos.x, t.pos.y + 0.07 + t.distance * 0.0015, t.pos.z), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal), new THREE.Vector3(w, 1, w));
-      const slot = this.patchCount % 220;
-      this.patchCount += 1;
-      this.patches.setMatrixAt(slot, m);
-      this.patches.count = Math.min(220, this.patchCount);
-      this.patches.instanceMatrix.needsUpdate = true;
+      this.patches.add(m);
     }
     if (t.island) {
       const w = t.size * 0.85;
       m.compose(new THREE.Vector3(t.pos.x, -6.35, t.pos.z), new THREE.Quaternion(), new THREE.Vector3(w, 0.62, w * 0.8));
-      const slot = this.moundCount % 40;
-      this.moundCount += 1;
-      this.mounds.setMatrixAt(slot, m);
-      this.mounds.count = Math.min(40, this.moundCount);
-      this.mounds.instanceMatrix.needsUpdate = true;
+      this.mounds.add(m);
     }
   }
 

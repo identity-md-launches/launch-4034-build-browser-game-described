@@ -31,7 +31,16 @@ whatever the player does. What there is to do, and what each thing feeds:
 
 The hours: lake mist in the morning, butterflies until late afternoon, a shower (snow in winter) after midday, a rainbow
 behind it, geese in the golden hour, then stars, fireflies and lit windows. Five small aims a day come from `aims.ts`,
-in three sets that rotate with the paintings made. A missed aim costs nothing and is never mentioned.
+in three sets that rotate with the paintings made. A missed aim costs nothing and is never mentioned. While the rainbow is asked for and not yet seen it stays
+until the golden hour (`linger` in `weather.ts`), and sparks show which way to look. A winter day asks for something else, as snow leaves none.
+
+Nothing painted ever gives up its place in the valley: when a batch of shapes is full, `grove.ts` starts another.
+
+### The paintings on the wall
+
+`album.ts` keeps the last four in the kit's saved values, 360 letters each. Up to fifty-one things are kept one by one (kind, place, seed, color,
+petal paint, planted or not) and painted again just as they were. A fuller canvas is kept as a 27 by 18 picture in sixteen colors, and
+`Painting.show` lays it down in broad strokes. Paintings saved by the first version still open.
 
 Reusable principles:
 
@@ -77,14 +86,17 @@ readouts. No font file is added by the game. Text is sentence case, in American 
 
 | Layout | Brush row and paint | Aims | Prompt |
 | --- | --- | --- | --- |
-| wide | top right | a card of words at top left from 900 wide; pictures at the easel, so the canvas stays clear, and below 900 | at the canvas: top center; elsewhere: below the crosshair |
-| upright phone | top left, under the suggestion | pictures beside the brush row, or under the paint name when there is no room | at the canvas: under the brush row; elsewhere: below the crosshair |
-| short (phone on its side) | top left | pictures at top right | at the canvas: top center; elsewhere: just below the crosshair |
+| wide | top right | a card of words at top left; pictures at the easel once something is painted, so the canvas stays clear | at the canvas: top center; elsewhere: below the crosshair |
+| upright phone | top left, under the suggestion | a card of pictures and words under the paint name; pictures alone at the easel, or where the card would reach the middle of the view | at the canvas: under the brush row; elsewhere: below the crosshair |
+| short (phone on its side) | top left | the same card at top right; pictures alone at the easel | at the canvas: top center; elsewhere: just below the crosshair |
 
 The prompt moves down past anything it would meet, and is dropped if it then runs out of room. If it would cover the
 crosshair, it goes just above it where there is room. On touch, under 330px of free width, it leaves out the button's name, which the touch button already shows.
 While the painting is hung the overlay is empty. The camera widens from 62 to at most 82 degrees
-on an upright view, so the canvas and the window both fit.
+on an upright view, so the canvas and the window both fit, and the easel shortcut stops 0.35 m further back there, so the whole canvas shows (`easelZ`).
+
+The kit's title and end panels stand in the middle of an upright view and leave a strip above. `viewAngle` moves the lens up, without tilting it, so that strip holds
+the easel and the valley on the title screen and the hung painting in the evening. Wide views keep the panel on the left and the room on the right.
 
 ## Elevation & depth
 
@@ -105,7 +117,8 @@ What each quality setting draws:
 | Tufts of grass | 1,500 | 3,400 | 5,400 |
 | Raindrops or snowflakes | 260 | 520 | 820 |
 
-The setting can be changed in the middle of a day. Bloom and shadows follow at once; counts and the shadow map keep the size they were first made at.
+The setting can be changed in the middle of a day. Bloom, its samples and shadows follow at once; counts and the shadow map keep the size they were first made at.
+The buffers for bloom are exactly the size of the drawing buffer (`draw.ts`).
 
 ## Materials
 
@@ -121,7 +134,7 @@ Every act answers with movement, light and sound.
 | Event | What is seen | What is heard |
 | --- | --- | --- |
 | Dab | flecks of paint, a glow where the thing grows, the thing springing up | bristles on canvas, a rising note |
-| Load, wash, mix | the brush tip changes color, drops fly from the wash can | a palette knife, water |
+| Load, wash, mix | the brush tip changes color, drops fly from the wash can (fewer, and clear, from a clean brush) | a palette knife, water |
 | Pick or grind petals, plant, light a lantern | sparks or flecks in that color | a sound for each |
 | Going to the easel | a short glide | a soft sweep (`glide`) |
 | Shower | overcast sky, drops, splashes on the lake and ground | rain on the roof indoors, drips from the eaves |
@@ -144,7 +157,7 @@ silhouettes drawn on the canvas (`icon` in `overlay.ts`).
 ## Components
 
 - **Brush row** (`overlay.ts`): six icons. The one in hand is marked by a filled tile as well as by color, and named below.
-- **Aims** (`aimCard` and `aimTiles` in `overlay.ts`): a round for each aim, ticked when met. Aims that count show how far along they are. One just met lights its row, or says so in words under the pictures.
+- **Aims** (`aimCard` and `aimTiles` in `overlay.ts`): a round for each aim, or its picture on a phone, ticked when met. Aims that count show how far along they are. One just met lights its row, or says so in words under the pictures.
 - **Hour** (`hourName` in `aims.ts`): the kit's meter carries the time of day as its name and fills as the sun goes over.
 - **Planting ring** (`garden.ts`): shows where the acorn would go before the button is pressed.
 - **Prompt** (`overlay.ts`): a chip with the button for the device in use, then what it does. It starts with a verb.
@@ -155,7 +168,7 @@ silhouettes drawn on the canvas (`icon` in `overlay.ts`).
 
 - **Trees** (`grove.ts`): crowns are leaf cards on a branching trunk; `solids()` keeps the player out of crowns that hang at head height.
 
-Reduced motion removes walking sway, dust, camera glides (a short fade instead) and the overshoot as things grow.
+Reduced motion removes walking sway, dust, camera glides (a short fade instead), the drift of the title and evening views and the overshoot as things grow.
 
 ## Do's and don'ts
 
@@ -168,26 +181,42 @@ Reduced motion removes walking sway, dust, camera glides (a short fade instead) 
 
 ## Validation
 
-Stage 3 was checked on the production export from `npm run build`, served from a subfolder in headless Chromium with
-software WebGL. The kit's own frame loop was driven by a stepped clock, so whole days could be played with real key, mouse,
-touch and controller events.
+Checked on the production export from `npm run build`, in headless Chromium with software WebGL, inside a host page like the publisher's.
+The kit's own frame loop was driven by a stepped clock, so whole days could be played.
+
+### This revision
+
+Each reported defect was reproduced on the earlier build first, then checked on the new one.
+
+| Check | Before | Now |
+| --- | --- | --- |
+| `npm run build` (publisher's source check, then Vite) and `npx tsc --noEmit` | pass | pass, 24 source files clean |
+| Upright title, 390x844 | logs and rug; no easel | easel, canvas and valley above the panel; Play on the first screen |
+| Bloom buffers, 390x844 at 2x, drawing buffer 780x1688 | 1560x3376 | 780x1688 |
+| Samples asked for, High then Medium in the middle of a day | stays 4 | 4, then 2 |
+| 15th cabin | 14 stand; the first is replaced | 15 stand; the first has not moved |
+| Past the old limit in every other kind (93 firs, 83 leafy trees, 33 clouds, 19 mountains, 73 flowers) | not run | all stand |
+| Aims in words before painting, 390x844, 844x390, 360x640, 667x375 | pictures only (two larger sizes run) | five labels, with "Today, if you like" |
+| Easel shortcut, 390x844 | canvas cut at both sides | whole canvas, about 22 px clear at each side |
+| One planted tree, no dabs, to sunset | "A quiet day by the window", Open sky | "Your painting is on the wall", 1 subject |
+| End screen with reduced motion, six readings of the camera | x moves 2.169 to 2.209 | x stays 2.220 |
+| Clean brush in the wash can | 0 drops | 7 drops |
+| Rainbow, at the easel until 0.8 of the day | not run | still there; looking up meets the aim |
+| Buffer of fallen acorns, 60 frames | written every frame by the code; not run | written only while one is growing (17), then left alone |
+| Painting of 12 things, next day | not run | the same picture in the frame |
+| Painting of 70 and more things | newest 69 only | the whole canvas as a small picture; the cabin and peaks can be made out |
+| Saving and reading a painting, old saves included | not run | 8 of 8 |
+| Console errors in these runs | none | none, apart from the browser's note that sound waits for a click |
+
+### Earlier in stage 3, not run again after this revision
 
 | Check | Result |
 | --- | --- |
-| `npm run build` (publisher's source check, then Vite) | passes, 23 source files clean |
-| `npx tsc --noEmit` | passes |
-| Summer day by keyboard: paint, mix, wash, feed the squirrel, plant, pick and grind petals, paint with them, four lanterns, sunset, end, play again, pause, resume | 16 of 16; all five aims met; the day ends at 360 seconds and is reported once |
-| Mouse, dragging to look: a click dabs, a drag paints a row, the right button changes brush | 5 of 5. A click and a drag with the mouse captured also paint; that was run just before the last overlay fix |
-| Controller: stick, A, RT, LT, right stick, X, Start | 6 of 6 |
-| Touch at 390x844 and 844x390: paint, change brush, load paint, walk out, stay to the end screen | works, no console errors |
-| Doing nothing for a long fall day with reduced motion | ends kindly at 474 seconds; its end screen was checked just before the last overlay fix |
-| Changing quality from low to high, medium and low again during play | works; no console errors |
-| Looks at 1280x720, medium: title, easel, window, Bob, fire, outside, lake, rain, winter, fall, golden hour, lit lanterns at dusk, hanging, end screen | screenshots inspected |
-| Looks at 1280x720, high: the room in the morning and the valley | screenshots inspected |
-| 390x844 and 844x390, touch, low quality: title, start, easel, dabbing, palette, outside, planting, hanging, end screen | screenshots inspected; nothing covers the kit's buttons and nothing is cut off |
+| Summer day by keyboard with every activity, end, play again, pause, resume | 16 of 16; all five aims met |
+| Mouse, controller and touch paths | 5 of 5, 6 of 6, works |
+| A long fall day doing nothing, reduced motion | ends kindly at 474 seconds |
 | Scene at dusk with 25 things painted, medium | 345,561 triangles, 160 draw calls; 142 lit meshes, all textured |
-| Software drawing time for one frame, medium, 480x270, against stage 2 | 2.0 s against 1.7 s at the window; 1.5 s against 1.3 s outside |
-| Sound beds, measured from an offline recording | -22 to -29 dB average, peaks no higher than -8 dB, no broken samples |
+| Sound beds, measured from an offline recording | -22 to -29 dB average, peaks no higher than -8 dB |
 | Requests | only the game's own files |
 
 The design probe (`taste.mjs`) was run on a copy of the export with the WebGL draw calls stubbed and its frame loop slowed, because software
@@ -200,16 +229,17 @@ rendering is too slow for its screenshots. 14 of 16 checks pass. The two that do
 
 | Domain | Coverage | Findings |
 | --- | --- | --- |
-| Accessibility | Checked: keyboard, mouse, touch and controller paths, reduced motion, contrast on the title screen (probe) | No new finding. Aims are told apart by a tick as well as color. Not covered: the overlay canvas is not exposed to screen readers. |
-| Layout | Checked at 320x568, 390x844, 844x390 and 1280x720 | HIGH, fixed: the brushes and a stale prompt stayed over the painting as it was hung (`src/game/overlay.ts:180`, `src/game/index.ts:813`). MEDIUM, fixed: the prompt covered the crosshair on very small phones (`src/game/overlay.ts:277`). LOW, open: at 320 wide a two-line prompt at the palette still touches the crosshair, as there is no room above it. |
-| Writing | Checked: title, tagline, briefing, prompts, captions, results | LOW, fixed: the briefing now says what to do, what comes of it and how it ends (`src/game/index.ts:1030`). |
+| Accessibility | Checked: touch, reduced motion, contrast on the title screen (probe) | HIGH, fixed: phones showed the aims as pictures only (`src/game/overlay.ts:258`). LOW, fixed: the evening view drifted with reduced motion (`src/game/index.ts:705`). Aims are told apart by a tick as well as color. Open: from about 570 tall and below, an upright phone still shows pictures only, as the words would cover the middle. Not covered: the overlay canvas is not exposed to screen readers. |
+| Layout | Checked at 320x568, 360x640, 390x844, 667x375, 844x390, 768x900 and 1280x720 | HIGH, fixed: the upright title and end panels hid the easel and the painting (`src/game/index.ts:515`). MEDIUM, fixed: the easel shortcut cut the canvas at 390 wide (`src/game/index.ts:536`). HIGH, fixed: the brushes and a stale prompt stayed over the painting as it was hung (`src/game/overlay.ts:188`, `src/game/index.ts:857`). MEDIUM, fixed: the prompt covered the crosshair on very small phones (`src/game/overlay.ts:293`). LOW, open: at 320 wide a two-line prompt at the palette still touches the crosshair, as there is no room above it. |
+| Writing | Checked: title, tagline, briefing, prompts, captions, results | LOW, fixed: the briefing now says what to do, what comes of it and how it ends (`src/game/index.ts:1082`). MEDIUM, fixed: the end screen called a planted painting open sky (`src/game/index.ts:740`). |
 | Typography | Checked | No finding. Two overlay sizes, as before. |
 | Colors | Same tokens and pairs as stage 1 | No finding. Text over the moving scene without a panel is the kit's, and was not measured. |
-| UI | Checked | MEDIUM, fixed: at sunset the view flew through the wall if the player was outside; it fades now (`src/game/index.ts:814`). MEDIUM, fixed: tree crowns could fill the view (`src/game/grove.ts:470`). |
+| UI | Checked | MEDIUM, fixed: at sunset the view flew through the wall if the player was outside; it fades now (`src/game/index.ts:858`). MEDIUM, fixed: tree crowns could fill the view (`src/game/grove.ts:495`). HIGH, fixed: a full grove replaced its oldest painted thing (`src/game/grove.ts:37`). |
 
 ### Not checked
 
-- Frame rate on a real graphics card, so 30 frames a second at 1280x720 is not confirmed.
+- Frame rate on a real graphics card, so 30 frames a second at 1280x720 is not confirmed. A day with several hundred leafy trees draws more than before, as none is taken away; trees after the first eighty use a plainer crown to keep that down.
+- Two-sample buffers in effect: the software renderer rounds them up to four. What the game asks for was checked.
 - Sound by ear. It was measured, not heard.
 - Real phones, Safari, Firefox and screen readers.
 - The kit's own season control runs slightly past its panel at 320 wide (`src/platform/shell.css`); it was left alone.
