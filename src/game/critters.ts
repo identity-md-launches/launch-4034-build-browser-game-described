@@ -14,7 +14,7 @@ const ball = (r: number, sx: number, sy: number, sz: number, x: number, y: numbe
 const rod = (r: number, r2: number, h: number, x: number, y: number, z: number, color: number, rx = 0, rz = 0): THREE.BufferGeometry => tint(new THREE.CylinderGeometry(r, r2, h, 9).rotateX(rx).rotateZ(rz).translate(x, y, z), color, 0.1);
 
 function fur(tex: Surfaces): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 0.5 });
+  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, map: tex.ground, bumpMap: tex.ground, bumpScale: 0.7 });
 }
 
 export class Squirrel {

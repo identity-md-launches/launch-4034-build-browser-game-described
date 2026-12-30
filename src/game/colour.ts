@@ -97,7 +97,7 @@ export const LOOKS: Record<Season, Look> = {
     fir: many(0x3f6440, 0x4d6a3c, 0x35573f), leaf: many(0xd8842c, 0xc4502a, 0xe0b03a), flower: many(0xc8742f, 0xd8b64a, 0x9a5a9c),
   },
   winter: {
-    grass: one(0xe4e9ee), grassDry: one(0xcfd6d8), far: one(0xc2cfd8), shore: one(0xcdd6dc), water: one(0x7fa3b8),
+    grass: one(0xeaf0f8), grassDry: one(0xd6e0ec), far: one(0xcad8e6), shore: one(0xcdd6dc), water: one(0x7fa3b8),
     fir: many(0x55786a, 0x466a62, 0x6a8a78), leaf: many(0xb8a58c, 0xc4b49c, 0xa8988a), flower: many(0xe9eef6, 0xc8d8ee, 0xe8c8d4),
   },
 };

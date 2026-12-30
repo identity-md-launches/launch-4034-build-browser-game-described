@@ -180,6 +180,9 @@ function fit(ctx: CanvasRenderingContext2D, text: string, width: number): string
 export function clearOverlay(kit: Kit): void {
   const ctx = kit.hud.canvas.getContext('2d') as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, kit.hud.canvas.width, kit.hud.canvas.height);
+  // A frame that only clears can leave the last picture showing in some browsers, so this one also draws a dot nobody can see.
+  ctx.fillStyle = 'rgba(38, 26, 18, 0.01)';
+  ctx.fillRect(0, 0, 1, 1);
 }
 
 export function drawOverlay(kit: Kit, state: OverlayState): void {
@@ -254,7 +257,9 @@ export function drawOverlay(kit: Kit, state: OverlayState): void {
   if (!state.prompt) return;
   const key = state.device === 'touch' ? 'Paint or use' : state.device === 'gamepad' ? 'RT' : 'Click';
   ctx.font = `600 16px ${FONT}`;
-  const keyW = ctx.measureText(key).width + 18;
+  // On a very narrow phone the touch button beside it already carries its own name.
+  const chip = !(state.device === 'touch' && right - left < 330);
+  const keyW = chip ? ctx.measureText(key).width + 18 : -6;
   const lines = fit(ctx, state.prompt, Math.min(380, right - left - keyW - 34));
   const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
   const w = keyW + textW + 34;
@@ -266,16 +271,21 @@ export function drawOverlay(kit: Kit, state: OverlayState): void {
   const wide = layout.shape === 'wide' || (layout.shape === 'short' && x > x0 + rowW + 8);
   let y = state.paintPrompt ? (wide ? top : low + 8) : Math.min(bottom - h, Math.max(wide ? top : low + 8, layout.height / 2 + (layout.shape === 'short' ? 24 : 84)));
   for (const b of taken) if (x < b.x + b.w + 6 && x + w > b.x - 6 && y < b.y + b.h + 6 && y + h > b.y - 6) y = b.y + b.h + 8;
+  // Never over the thing being looked at: with too little room below, it goes just above.
+  const mid = layout.height / 2;
+  if (!state.paintPrompt && y < mid + 14 && y + h > mid - 14 && mid - 18 - h >= low + 6) y = mid - 18 - h;
   if (y < top || y + h > bottom + 6 || (!wide && y < low)) return;
   panel(ctx, x, y, w, h, 14);
-  ctx.fillStyle = ACCENT;
-  ctx.beginPath();
-  ctx.roundRect(x + 8, y + h / 2 - 13, keyW, 26, 7);
-  ctx.fill();
-  ctx.fillStyle = '#2a1c12';
-  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(key, x + 8 + keyW / 2, y + h / 2 + 1);
+  if (chip) {
+    ctx.fillStyle = ACCENT;
+    ctx.beginPath();
+    ctx.roundRect(x + 8, y + h / 2 - 13, keyW, 26, 7);
+    ctx.fill();
+    ctx.fillStyle = '#2a1c12';
+    ctx.textAlign = 'center';
+    ctx.fillText(key, x + 8 + keyW / 2, y + h / 2 + 1);
+  }
   ctx.textAlign = 'left';
   ctx.fillStyle = INK;
   lines.forEach((l, i) => ctx.fillText(l, x + keyW + 20, y + 10 + 21 * (i + 0.5) + 1));

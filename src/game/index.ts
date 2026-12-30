@@ -66,12 +66,14 @@ function setup(kit: Kit): Game {
   const squirrel = new Squirrel(tex, cabin.sillAt);
   const friends = new Friends(tex);
   const glow = new Glow(kit.quality === 'low' ? 160 : 420, tex.glow);
+  const smoke = new Glow(kit.quality === 'low' ? 90 : 220, tex.glow, true, 2.6);
+  const bits = new Glow(kit.quality === 'low' ? 60 : 160, tex.dot, true);
   const hand = new Hand(tex);
   const garden = new Garden(tex);
   const weather = new Weather(kit, tex);
   const visitors = new Visitors(tex);
   const aims = new Aims();
-  scene.add(valley.group, groves.group, cabin.group, bob.root, squirrel.group, friends.group, glow.points, hand.group, garden.group, weather.group, visitors.group);
+  scene.add(valley.group, groves.group, cabin.group, bob.root, squirrel.group, friends.group, glow.points, smoke.points, bits.points, hand.group, garden.group, weather.group, visitors.group);
   const sound = createSound(kit);
   const draw = createDraw(kit, scene, camera);
 
@@ -106,6 +108,8 @@ function setup(kit: Kit): Game {
   let clock = 0;
   let lamp = false;
   let hang = 0;
+  let hungUp = false;
+  let farOff = false; // out in the valley when the sun went down
   let stoke = 0;
   let walked = 0;
   let stepIn = 0.6;
@@ -167,6 +171,7 @@ function setup(kit: Kit): Game {
   const buffer = new THREE.Vector2();
   const looker = new THREE.Object3D();
   const other2 = new THREE.Color();
+  const tone = new THREE.Color();
 
   const pick = (list: string[]): string => {
     const fresh = list.filter((l) => !said.has(l));
@@ -267,7 +272,7 @@ function setup(kit: Kit): Game {
         sound.play('knock');
         // The window flares and the chimney puffs: somebody is home.
         glow.burst(t.pos.x + t.size * 0.16, t.pos.y + t.size * 0.32, t.pos.z + t.size * 0.42, kit.reducedMotion ? 5 : 12, 0.5, 0.2, PIGMENTS[1].color);
-        for (let i = 0; i < 8; i += 1) glow.emit(t.pos.x + t.size * 0.28, t.pos.y + t.size * 1.2, t.pos.z, 0.2, 0.6 + i * 0.1, 0, 4, t.size * 0.28, 0.3, 0.28, 0.26, 0.05);
+        for (let i = 0; i < 6; i += 1) smoke.emit(t.pos.x + t.size * 0.28, t.pos.y + t.size * 1.2, t.pos.z, 0.2, 0.6 + i * 0.14, 0, 5, t.size * 0.2, 0.7, 0.68, 0.66, 0.9, 0.36);
         const dx = player.x - t.pos.x;
         const dz = player.z - t.pos.z;
         const d = Math.max(0.1, Math.hypot(dx, dz));
@@ -385,6 +390,9 @@ function setup(kit: Kit): Game {
         cabin.smear(load);
         hand.touch();
         sound.play('mix', i / 7);
+        // A few flecks jump off the palette.
+        const c = PIGMENTS[i].color;
+        for (let n = 0; n < 6; n += 1) bits.emit(cabin.pigments[i].x, cabin.pigments[i].y + 0.03, cabin.pigments[i].z, (Math.random() - 0.5) * 0.5, 0.35 + Math.random() * 0.3, (Math.random() - 0.5) * 0.5, 0.45, 0.009, c.r, c.g, c.b, -2.6);
         if (load.count >= 2 && load.count > was) { mixes += 1; score += 5; if (mixes % 3 === 1) maybe(pick(words.MIXED), 2); }
       },
     });
@@ -491,6 +499,7 @@ function setup(kit: Kit): Game {
 
   const toEasel = (): void => {
     if (glide > 0) return;
+    if (Math.hypot(player.x - SPOT.x, player.z - SPOT.z) > 0.5) sound.play('glide');
     glide = 0.001;
     blinkOut = kit.reducedMotion || player.z < -4 || Math.hypot(player.x - SPOT.x, player.z - SPOT.z) > 6.5;
     let y = yaw % (Math.PI * 2);
@@ -575,6 +584,14 @@ function setup(kit: Kit): Game {
   };
   const showPetals = (): void => cabin.petals(petals > 0 ? other2.copy(petalSum).multiplyScalar(1 / petals) : null, ground > 0 ? load.petal : null);
 
+  /** -1 when the fire is to the left of the view, 1 when it is to the right. */
+  const fireSide = (): number => {
+    scratch.copy(cabin.fireAt).sub(camera.position);
+    const d = Math.max(0.6, Math.hypot(scratch.x, scratch.z));
+    other.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    return (scratch.x * other.x + scratch.z * other.z) / d;
+  };
+
   /** Everything that lives whether or not a day is being played. */
   const live = (dt: number, day: number): void => {
     clock += dt;
@@ -584,7 +601,7 @@ function setup(kit: Kit): Game {
     valley.setTime(day, clock, scene, weather.rain, weather.damp);
     const dusk = valley.light.dusk;
     stoke = Math.max(0, stoke - dt * 0.12);
-    cabin.update(dt, clock, dusk, lamp ? 1 : 0, stoke, calm);
+    cabin.update(dt, clock, valley.light, lamp ? 1 : 0, stoke, calm);
     groves.update(dt, clock, calm, dusk, valley.light.cloud, weather.rain, weather.damp);
     garden.update(dt, clock, dusk, camera.position, calm);
     visitors.update(dt, clock, day, weather.rain, season === 'winter', groves.flowers, calm);
@@ -601,13 +618,36 @@ function setup(kit: Kit): Game {
       const wide = t.size * (t.kind === 'mountain' ? 0.25 : 0.4);
       glow.emit(t.pos.x + (Math.random() - 0.5) * 2 * wide, (t.kind === 'mountain' ? t.pos.y * 0.7 : t.pos.y) + Math.random() * t.size * (t.kind === 'mountain' ? 0.25 : 0.9), t.pos.z + wide * 0.6, 0, 0.15, 0, 3, 0.07 + t.distance * 0.005, 0.5 + t.color.r, 0.45 + t.color.g, 0.35 + t.color.b);
     }
-    if (Math.random() < dt * 3) for (const c of groves.cabins) if (Math.random() < 0.4) glow.emit(c.pos.x + c.size * 0.28, c.pos.y + c.size * 1.2, c.pos.z, 0.2, 0.5, 0, 5, c.size * 0.3, 0.22, 0.22, 0.24, 0.06);
+    // Chimney smoke, taking its light from the sky behind it.
+    if (Math.random() < dt * 5) {
+      tone.copy(valley.light.fill).multiplyScalar(0.8 - dusk * 0.42);
+      for (const c of groves.cabins) if (Math.random() < 0.5) smoke.emit(c.pos.x + c.size * 0.28, c.pos.y + c.size * 1.2, c.pos.z, 0.5, 0.7, 0, 7, c.size * 0.14, tone.r, tone.g, tone.b, 0.85, 0.3);
+      smoke.emit(cabin.chimneyAt.x, cabin.chimneyAt.y, cabin.chimneyAt.z, 0.7, 0.9 + stoke, -0.2, 7, 0.42, tone.r, tone.g, tone.b, 0.8, 0.26 + stoke * 0.2);
+      if (!calm && Math.random() < 0.5) glow.emit(cabin.fireAt.x + 0.06, 0.4, cabin.fireAt.z + (Math.random() - 0.5) * 0.4, Math.random() * 0.1, 0.5 + Math.random() * 0.4, (Math.random() - 0.5) * 0.2, 0.9, 0.014, 2.2, 0.9, 0.25, 0.4);
+    }
+    // Fall lets go of a leaf now and then, and rain jumps where it lands.
+    if (season === 'autumn' && Math.random() < dt * 5) {
+      const trees = groves.leafy;
+      const t = trees.length > 0 ? trees[Math.floor(Math.random() * trees.length)] : null;
+      if (t) { tone.copy(t.color).multiplyScalar(1.1 - dusk * 0.6); bits.emit(t.pos.x + (Math.random() - 0.5) * t.size * 0.7, t.pos.y + t.size * (0.5 + Math.random() * 0.3), t.pos.z + (Math.random() - 0.5) * t.size * 0.7, calm ? 0 : 0.6, -0.4, 0.2, 5, 0.12 + t.distance * 0.003, tone.r, tone.g, tone.b, -0.12); }
+    }
+    if (weather.rain > 0.15 && season !== 'winter') for (let i = 0; i < 3; i += 1) if (Math.random() < dt * 46 * weather.rain) {
+      const a = Math.random() * Math.PI * 2;
+      const d = 1.5 + Math.random() * 9;
+      const [x, z] = [camera.position.x + Math.cos(a) * d, camera.position.z + Math.sin(a) * d];
+      if (z > -6.9) continue;
+      const y = lakeDepth(x, z) > 0 ? LAKE.level : footAt(x, z);
+      for (const s of [-1, 1]) bits.emit(x, y + 0.02, z, s * 0.5, 0.9, (Math.random() - 0.5) * 0.6, 0.28, 0.022, 0.75, 0.8, 0.86, -7, 0.7);
+    }
+    smoke.update(dt, buffer.y, camera.fov);
+    bits.update(dt, buffer.y, camera.fov);
     glow.update(dt, buffer.y, camera.fov);
     sound.update(dt, {
       outside: mode === 'play' ? smooth(-3, -7, camera.position.z) : 0,
       fire: 1 - smooth(1.5, 9, camera.position.distanceTo(cabin.fireAt)),
       lake: 1 - smooth(8, 34, Math.hypot(camera.position.x - LAKE.x, camera.position.z - LAKE.z)),
       dusk, talking: bob.speaking, painted: clamp(painted() / 40, 0, 1), rain: weather.rain,
+      fireSide: fireSide(), porch: 1 - smooth(1, 9, Math.hypot(camera.position.x - 2.8, camera.position.z + 5.6)),
     });
   };
 
@@ -645,6 +685,8 @@ function setup(kit: Kit): Game {
     clearOverlay(kit);
     fromPosition.copy(camera.position);
     fromTurn.copy(camera.quaternion);
+    farOff = player.z < -4;
+    hungUp = false;
     kit.renderer.toneMappingExposure = EXPOSURE;
     glide = 0;
     speak(painting.things.length > 0 ? words.HANG : words.HANG_EMPTY);
@@ -683,8 +725,9 @@ function setup(kit: Kit): Game {
   };
   const blank = (): void => {
     painting.clear(season);
-    groves.clear(season, LOOKS[season].grass);
+    groves.clear(season, LOOKS[season].grass, LOOKS[season].far);
     valley.setSeason(season);
+    cabin.setSeason(season);
     friends.clear();
     squirrel.reset();
     bob.begin(season);
@@ -765,15 +808,32 @@ function setup(kit: Kit): Game {
 
     update(dt: number, input: InputState) {
       if (mode === 'hang') {
+        const was = hang;
         hang += dt;
-        const k = kit.reducedMotion ? 1 : smooth(0, 1, hang / 4);
+        clearOverlay(kit);
+        if (farOff) {
+          // From the valley, the eye closes and opens again in front of the easel.
+          kit.renderer.toneMappingExposure = EXPOSURE * clamp(Math.abs(hang - 0.6) * 2.4 - 0.2, 0, 1);
+          if (was < 0.6 && hang >= 0.6) { looker.position.set(1.7, 1.66, 0.6); looker.lookAt(CANVAS_AT.x, 1.25, CANVAS_AT.z); looker.rotateY(Math.PI); fromPosition.copy(looker.position); fromTurn.copy(looker.quaternion); }
+          if (hang < 0.6) { live(dt, 1); return; }
+          if (hang > 1.2) { farOff = false; kit.renderer.toneMappingExposure = EXPOSURE; }
+        }
+        const k = kit.reducedMotion ? 1 : smooth(0, 1, (hang - 0.6) / 3.6);
         const m = kit.reducedMotion ? 1 : smooth(0, 1, (hang - 1) / 4.5);
+        if (!hungUp && m >= 0.97) {
+          hungUp = true;
+          sound.play('hung');
+          for (let i = 0; i < (kit.reducedMotion ? 10 : 34); i += 1) {
+            const a = (i / 34) * Math.PI * 2;
+            glow.emit(WALL_AT.x + Math.cos(a) * CANVAS_W * 0.72, WALL_AT.y + Math.sin(a) * CANVAS_H * 0.76, WALL_AT.z - 0.08, Math.cos(a) * 0.35, Math.sin(a) * 0.3 + 0.1, -0.25, 1.6 + Math.random(), 0.035, 1.5, 1.05, 0.45, 0.08);
+          }
+        }
         cabin.board.position.lerpVectors(CANVAS_AT, other.set(WALL_AT.x, WALL_AT.y, WALL_AT.z - 0.02), m);
         cabin.board.position.y += Math.sin(m * Math.PI) * 0.55;
         cabin.board.quaternion.slerpQuaternions(tilted, flat, m);
         cabin.board.scale.setScalar(mix(1, 1.2, m));
-        cabin.face.material.emissiveIntensity = mix(CANVAS_GLOW, 0.04, m); // the low sun lights it now
-        cabin.face.material.color.setScalar(mix(1, 0.7, m));
+        cabin.face.material.emissiveIntensity = mix(CANVAS_GLOW, 0.2, m); // the low sun lights it now
+        cabin.face.material.color.setScalar(mix(1, 0.8, m));
         wallView(k, clock);
         quiet += dt;
         live(dt, 1);
@@ -967,7 +1027,7 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Happy Little Trees',
   tagline: 'Paint a valley with Bob Ross',
-  briefing: 'Dab trees, clouds and mountains on your canvas, and they appear outside the big window. There are no mistakes. Plant acorns, make paint from petals, and at sunset your painting goes up on the wall.',
+  briefing: 'Spend a quiet day in a log cabin studio. Every tree, cloud and mountain you dab on the canvas appears in the valley outside the big window, and there are no mistakes. At sunset your painting goes up on the wall.',
   theme: { accent: '#f2b84b', ink: '#fbf4e4', surface: '#2a1c12' },
   actions: { primary: 'Paint or use', secondary: 'Brush', jump: 'Easel' },
   options: [

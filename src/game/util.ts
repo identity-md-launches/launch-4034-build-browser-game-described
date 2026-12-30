@@ -94,6 +94,29 @@ export function soften(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   return joined;
 }
 
+/** Texture coordinates by which way each face looks, so relief on a rock is never stretched. `scale` is repeats per metre. */
+export function boxMap(source: THREE.BufferGeometry, scale: number): THREE.BufferGeometry {
+  const g = source.index ? source.toNonIndexed() : source;
+  const p = g.attributes.position;
+  const uv = new Float32Array(p.count * 2);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i);
+    b.fromBufferAttribute(p, i + 1).sub(a);
+    c.fromBufferAttribute(p, i + 2).sub(a);
+    b.cross(c);
+    const [nx, ny, nz] = [Math.abs(b.x), Math.abs(b.y), Math.abs(b.z)];
+    for (let k = i; k < i + 3; k += 1) {
+      const [x, y, z] = [p.getX(k) * scale, p.getY(k) * scale, p.getZ(k) * scale];
+      if (ny >= nx && ny >= nz) uv.set([x, z], k * 2); else if (nx >= nz) uv.set([z, y], k * 2); else uv.set([x, y], k * 2);
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
 /** Pushes the points of a rounded shape in and out so it stops looking like a ball. */
 export function lumpy(source: THREE.BufferGeometry, amount: number, scale: number, seed: number): THREE.BufferGeometry {
   const geometry = soften(source);

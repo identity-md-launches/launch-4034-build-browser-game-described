@@ -6,7 +6,9 @@ import { PIGMENTS, type Load } from './colour';
 import { CANVAS_AT, CANVAS_H, CANVAS_TILT, CANVAS_W, DOOR, PORCH_EDGE, ROOM, WALL_AT, WINDOW, type Circle } from './place';
 import { rugTexture, type Surfaces } from './textures';
 import { BRUSHES } from './things';
-import { Builder, lumpy, makeRng, mix } from './util';
+import { Builder, lumpy, makeRng, mix, smooth } from './util';
+import type { Season } from './colour';
+import type { Light } from './valley';
 
 export interface Frame { group: THREE.Group; face: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> }
 
@@ -35,7 +37,11 @@ export interface Cabin {
   petals(waiting: THREE.Color | null, paint: THREE.Color | null): void;
   /** Turns the pestle. */
   grind(): void;
-  update(dt: number, clock: number, dusk: number, lamp: number, stoke: number, calm: boolean): void;
+  /** Snow lies on the roof in winter. */
+  setSeason(season: Season): void;
+  update(dt: number, clock: number, light: Light, lamp: number, stoke: number, calm: boolean): void;
+  /** The top of the chimney, outside. */
+  chimneyAt: THREE.Vector3;
 }
 
 const HEAD_COLOR = 0xc9b48a;
@@ -75,8 +81,12 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   const group = new THREE.Group();
   const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial(o);
   const wood = std({ vertexColors: true, map: tex.wood, bumpMap: tex.wood, bumpScale: 0.8, roughness: 0.78 });
-  const log = std({ color: 0xd2a06a, map: tex.bark, bumpMap: tex.bark, bumpScale: 1.6, roughness: 0.86 });
-  const plank = std({ color: 0xc08f5e, map: tex.planks, bumpMap: tex.planks, bumpScale: 1.2, roughness: 0.62 });
+  const log = std({ color: 0xe6b982, vertexColors: true, map: tex.timber, bumpMap: tex.timber, bumpScale: 2.2, roughness: 0.8 });
+  const chink = std({ color: 0xe2d6bf, map: tex.ground, bumpMap: tex.ground, bumpScale: 1, roughness: 0.97 });
+  const plank = std({ color: 0xc99a68, map: tex.planks, bumpMap: tex.planks, bumpScale: 1.2, roughness: 0.55 });
+  const lining = std({ color: 0xe0b98a, map: tex.planks, bumpMap: tex.planks, bumpScale: 1, roughness: 0.82 });
+  const shingle = std({ color: 0x8a7a6a, map: tex.planks, bumpMap: tex.planks, bumpScale: 3, roughness: 0.92 });
+  const burnt = std({ color: 0x6b5444, map: tex.bark, bumpMap: tex.bark, bumpScale: 2, roughness: 0.95 });
   const stone = std({ vertexColors: true, map: tex.stone, bumpMap: tex.stone, bumpScale: 3, roughness: 0.94 });
   const metal = std({ color: 0xb9b4a8, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 0.3, roughness: 0.34, metalness: 0.85 });
   const iron = std({ color: 0x2c2a2a, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 1, roughness: 0.6, metalness: 0.6 });
@@ -84,21 +94,30 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   const b = new Builder();
   const rand = makeRng(4);
 
-  const trim = 0xa87848;
+  const trim = 0xc49a6c;
 
   // ---- shell: stacked logs with gaps for the window and the door ------------
   const r = 0.155;
   const courses = Math.ceil(ROOM.wall / (r * 1.86));
+  const top = courses * r * 1.86;
   const logGeo = (length: number, along: 'x' | 'z'): THREE.BufferGeometry => {
     const g = new THREE.CylinderGeometry(r * (0.95 + rand() * 0.1), r * (0.95 + rand() * 0.1), length, 12, 1);
     const uv = g.attributes.uv;
-    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getY(i) * length * 0.7 + rand() * 0.004, uv.getX(i));
+    // Every log starts at a different place in the grain.
+    const [from, round] = [rand(), rand()];
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getY(i) * length * 0.55 + from, uv.getX(i) + round);
     return along === 'x' ? g.rotateZ(Math.PI / 2) : g.rotateX(Math.PI / 2);
   };
   const lay = (from: number, to: number, y: number, fixed: number, along: 'x' | 'z') => {
     if (to - from < 0.05) return;
     const mid = (from + to) / 2;
-    if (along === 'x') b.add(log, logGeo(to - from, 'x'), mid, y, fixed); else b.add(log, logGeo(to - from, 'z'), fixed, y, mid);
+    const shade = 0.84 + rand() * 0.22;
+    const color = new THREE.Color(shade, shade * (0.965 + rand() * 0.035), shade * (0.92 + rand() * 0.06));
+    if (along === 'x') b.add(log, logGeo(to - from, 'x'), mid, y, fixed, 0, 0, 0, color); else b.add(log, logGeo(to - from, 'z'), fixed, y, mid, 0, 0, 0, color);
+    // Pale daub packed into the seam above it.
+    const long = to - from - 0.5;
+    if (long < 0.1 || y > top - r) return;
+    if (along === 'x') b.box(chink, long, 0.085, 0.17, mid, y + r * 0.93, fixed); else b.box(chink, 0.17, 0.085, long, fixed, y + r * 0.93, mid);
   };
   for (let i = 0; i < courses; i += 1) {
     const y = r + i * r * 1.86;
@@ -114,7 +133,6 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
     lay(-wz - 0.3, wz + 0.3, y + r * 0.93, wx, 'z');
   }
   // Gables, and a roof of boards on heavy beams.
-  const top = courses * r * 1.86;
   const slope = Math.atan2(ROOM.ridge - top, ROOM.z + 0.2);
   for (let i = 0; i < 7; i += 1) {
     const y = top + r * 0.9 + i * r * 1.86;
@@ -126,7 +144,11 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
     const g = new THREE.BoxGeometry(ROOM.x * 2 + 1.4, 0.12, long);
     const uv = g.attributes.uv;
     for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getX(i) * 7, uv.getY(i) * 4);
-    b.add(plank, g, 0, ROOM.ridge + 0.12 - Math.sin(slope) * long * 0.5, side * Math.cos(slope) * long * 0.5, side * slope, 0, 0);
+    b.add(lining, g, 0, ROOM.ridge + 0.12 - Math.sin(slope) * long * 0.5, side * Math.cos(slope) * long * 0.5, side * slope, 0, 0);
+    const cover = new THREE.BoxGeometry(ROOM.x * 2 + 1.56, 0.05, long + 0.06);
+    const cuv = cover.attributes.uv;
+    for (let i = 0; i < cuv.count; i += 1) cuv.setXY(i, cuv.getX(i) * 26, cuv.getY(i) * 4);
+    b.add(shingle, cover, 0, ROOM.ridge + 0.21 - Math.sin(slope) * long * 0.5, side * Math.cos(slope) * long * 0.5, side * slope, 0, 0);
   }
   for (const x of [-3.4, 0, 3.4]) {
     b.box(wood, 0.2, 0.24, ROOM.z * 2, x, top - 0.02, 0, 0x9a6c44);
@@ -177,8 +199,11 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   b.box(stone, 0.2, 1.3, 1.3, fx - 0.36, 0.6, fz, 0x3a332f);
   b.box(stone, 1.25, 0.1, 2.2, fx + 0.22, 0.05, fz, 0xa79d90);
   b.box(wood, 0.62, 0.11, 2.3, fx + 0.2, 1.68, fz, 0x6b4529);
-  for (let i = 0; i < 3; i += 1) b.add(log, new THREE.CylinderGeometry(0.07, 0.075, 0.8, 9).rotateX(Math.PI / 2), fx + 0.02 + (i - 1) * 0.13, 0.2 + (i === 1 ? 0.12 : 0), fz + (i - 1) * 0.03, 0, (i - 1) * 0.2);
-  for (let i = 0; i < 9; i += 1) b.add(log, new THREE.CylinderGeometry(0.075, 0.08, 0.5, 9).rotateZ(Math.PI / 2), fx + 0.05, 0.085 + Math.floor(i / 4) * 0.14, fz + 1.32 + (i % 4) * 0.155 + Math.floor(i / 4) * 0.07);
+  for (let i = 0; i < 3; i += 1) b.add(burnt, new THREE.CylinderGeometry(0.07, 0.075, 0.8, 9).rotateX(Math.PI / 2), fx + 0.02 + (i - 1) * 0.13, 0.2 + (i === 1 ? 0.12 : 0), fz + (i - 1) * 0.03, 0, (i - 1) * 0.2);
+  for (let i = 0; i < 9; i += 1) b.add(burnt, new THREE.CylinderGeometry(0.075, 0.08, 0.5, 9).rotateZ(Math.PI / 2), fx + 0.05, 0.085 + Math.floor(i / 4) * 0.14, fz + 1.32 + (i % 4) * 0.155 + Math.floor(i / 4) * 0.07);
+  // The chimney outside, against the west wall.
+  b.box(stone, 0.95, 5.9, 1.4, -ROOM.x - 0.72, 2.45, fz, 0xada396);
+  b.box(stone, 1.12, 0.16, 1.56, -ROOM.x - 0.72, 5.42, fz, 0x8f877c);
   // On the mantel: jars, a row of books, and the evening lamp.
   const lampAt = new THREE.Vector3(fx + 0.24, 1.9, fz + 0.75);
   const books = [0x7d3b34, 0x3f5a63, 0xa78443, 0x54663f, 0x7a5a78, 0x8a4a2c];
@@ -327,7 +352,8 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   const curtainMaterial = std({ color: 0xa8483a, side: THREE.DoubleSide, map: tex.cloth, bumpMap: tex.cloth, bumpScale: 2, roughness: 0.96 });
   curtain(-3.28, 0.5);
   curtain(2.86, 0.42);
-  b.add(iron, new THREE.CylinderGeometry(0.016, 0.016, 6.7, 8).rotateZ(Math.PI / 2), -0.2, 3.1, -3.72);
+  b.add(wood, new THREE.CylinderGeometry(0.022, 0.022, 6.9, 10).rotateZ(Math.PI / 2), -0.2, 3.1, -3.72, 0, 0, 0, 0x8a5c38);
+  for (const x of [-3.68, 3.28]) b.add(wood, new THREE.SphereGeometry(0.045, 14, 10), x, 3.1, -3.72, 0, 0, 0, 0x8a5c38);
 
   // ---- the wall where paintings hang -------------------------------------------------
   const frameOf = (w: number, h: number, color: number): THREE.Group => {
@@ -358,8 +384,14 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
   frame.add(backing);
   group.add(frame);
   // A small brass lamp over it.
-  b.add(metal, new THREE.CylinderGeometry(0.03, 0.03, 0.5, 14).rotateZ(Math.PI / 2), WALL_AT.x, 2.62, WALL_AT.z - 0.24);
-  b.add(metal, new THREE.CylinderGeometry(0.008, 0.008, 0.3, 8).rotateX(1.2), WALL_AT.x, 2.62, WALL_AT.z - 0.1);
+  const brass = std({ color: 0xe0bb72, map: tex.cloth, bumpMap: tex.cloth, bumpScale: 0.1, roughness: 0.32, metalness: 0.6 });
+  const lampY = WALL_AT.y + CANVAS_H * 0.6 + 0.24;
+  b.add(brass, new THREE.CylinderGeometry(0.036, 0.036, 0.56, 20, 1, false, Math.PI * 0.5, Math.PI * 1.25).rotateZ(Math.PI / 2), WALL_AT.x, lampY, WALL_AT.z - 0.27);
+  b.add(brass, new THREE.CylinderGeometry(0.009, 0.009, 0.34, 10).rotateX(Math.PI / 2 - 0.16), WALL_AT.x, lampY - 0.02, WALL_AT.z - 0.11);
+  b.add(brass, new THREE.CylinderGeometry(0.05, 0.05, 0.02, 20).rotateX(Math.PI / 2), WALL_AT.x, lampY - 0.05, WALL_AT.z + 0.045);
+  const tube = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.44, 4, 12).rotateZ(Math.PI / 2), std({ color: 0xffeccc, map: tex.cloth, emissive: 0xffc070, emissiveIntensity: 0, roughness: 0.3 }));
+  tube.position.set(WALL_AT.x, lampY - 0.02, WALL_AT.z - 0.27);
+  group.add(tube);
 
   const built = b.build(group);
   for (const mesh of built) if (mesh.material === curtainMaterial || mesh.material === leaf) mesh.castShadow = true;
@@ -389,18 +421,80 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
 
   // ---- light that burns: the fire and the lamp ------------------------------------------
   const fireAt = new THREE.Vector3(fx + 0.1, 0.45, fz);
-  const flameMaterial = new THREE.MeshBasicMaterial({ map: tex.glow, color: 0xff9440, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  // Tongues of flame: noise that climbs, cut to a shape that narrows as it goes.
+  const heat = { uClock: { value: 0 } };
+  const flameMaterial = new THREE.ShaderMaterial({
+    uniforms: heat, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying vec2 vAt; varying float vPick;\nvoid main() { vAt = uv; vPick = modelMatrix[3][2] * 7.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uClock; varying vec2 vAt; varying float vPick;
+float spot(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float cloudy(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(spot(i), spot(i + vec2(1.0, 0.0)), f.x), mix(spot(i + vec2(0.0, 1.0)), spot(i + vec2(1.0, 1.0)), f.x), f.y); }
+void main() {
+  float up = vAt.y;
+  float n = cloudy(vec2(vAt.x * 4.0 + vPick, up * 3.2 - uClock * 2.6)) * 0.62 + cloudy(vec2(vAt.x * 9.0 - vPick, up * 7.0 - uClock * 4.4)) * 0.38;
+  float x = (vAt.x - 0.5) * 2.0 + (n - 0.5) * up * 1.3;
+  float body = 1.0 - abs(x) / max(0.02, 0.78 * pow(1.0 - up, 0.75) * smoothstep(-0.12, 0.14, up));
+  float a = smoothstep(0.0, 0.42, body + (n - 0.55) * 0.9 * up) * smoothstep(1.0, 0.55, up);
+  vec3 c = mix(vec3(1.0, 0.16, 0.02), vec3(1.0, 0.62, 0.16), smoothstep(0.1, 0.75, body)) * 1.7;
+  c = mix(c, vec3(2.0, 1.5, 0.75), smoothstep(0.55, 1.0, body) * (1.0 - up));
+  gl_FragColor = vec4(c, a * 0.62);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`,
+  });
   const flames = [0, 1, 2, 3, 4, 5].map((i) => {
     const s = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateY(Math.PI / 2), flameMaterial);
     s.position.set(fireAt.x + 0.05 + (i % 2) * 0.05, 0.4, fz + (i - 2.5) * 0.11);
     group.add(s);
     return s;
   });
-  const fireLight = new THREE.PointLight(0xff8b3d, 8, 8, 1.6);
+  const fireLight = new THREE.PointLight(0xff9650, 8, 8, 1.6);
   fireLight.position.set(fx + 0.75, 0.8, fz);
-  const lampLight = new THREE.PointLight(0xffc27a, 0, 11, 1.4);
+  const lampLight = new THREE.PointLight(0xffd09a, 0, 11, 1.4);
   lampLight.position.set(0.4, 2.7, 0.9);
-  group.add(fireLight, lampLight);
+  // Daylight that has come in at the window and bounced off the floor and the ceiling.
+  const dayLight = new THREE.PointLight(0xffffff, 0, 12, 1.1);
+  dayLight.position.set(-0.2, 2.15, -2.6);
+  group.add(fireLight, lampLight, dayLight);
+
+  // Low sun through the window, as a few faint sheets of light that follow it down.
+  const beam = { uDir: { value: new THREE.Vector3(0, -1, 0) }, uColor: { value: new THREE.Color() }, uPower: { value: 0 }, uClock: { value: 0 } };
+  const at: number[] = [];
+  const along: number[] = [];
+  const sheet = (x0: number, y0: number, x1: number, y1: number): void => {
+    for (const [x, y, k, e] of [[x0, y0, 0, 0], [x1, y1, 0, 1], [x1, y1, 1, 1], [x0, y0, 0, 0], [x1, y1, 1, 1], [x0, y0, 1, 0]]) { at.push(x, y, -3.95); along.push(k, e); }
+  };
+  for (let i = 0; i < 13; i += 1) { const x = mix(WINDOW.left + 0.06, WINDOW.right - 0.06, i / 12); sheet(x, WINDOW.bottom, x, WINDOW.top); }
+  for (let i = 0; i < 6; i += 1) { const y = mix(WINDOW.bottom + 0.1, WINDOW.top - 0.1, i / 5); sheet(WINDOW.left, y, WINDOW.right, y); }
+  const beamShape = new THREE.BufferGeometry();
+  beamShape.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  beamShape.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 2));
+  const beams = new THREE.Mesh(beamShape, new THREE.ShaderMaterial({
+    uniforms: beam, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: 'uniform vec3 uDir; attribute vec2 aAlong; varying vec2 vAlong; varying vec3 vAt;\nvoid main() { vAlong = aAlong; vAt = position + uDir * aAlong.x * 7.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(vAt, 1.0); }',
+    fragmentShader: `uniform vec3 uColor; uniform float uPower; uniform float uClock; varying vec2 vAlong; varying vec3 vAt;
+void main() {
+  float soft = smoothstep(0.0, 0.22, vAlong.y) * smoothstep(1.0, 0.78, vAlong.y) * smoothstep(0.0, 0.05, vAlong.x) * pow(1.0 - vAlong.x, 1.4);
+  float drift = 0.75 + 0.25 * sin(vAt.x * 3.0 + vAt.y * 4.0 + uClock * 0.25) * sin(vAt.z * 2.2 - uClock * 0.17);
+  gl_FragColor = vec4(uColor, soft * drift * uPower);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`,
+  }));
+  beams.frustumCulled = false;
+  beams.renderOrder = 4;
+  group.add(beams);
+
+  // A soft dark patch under everything that stands on the floor, and along the foot of the walls.
+  const feet: Array<[number, number, number, number]> = [
+    [-0.62, -1.86, 1.2, 1.15], [1.5, -1.86, 1.3, 1.2], [4.35, -1.5, 1.3, 1.8], [ex, CANVAS_AT.z - 0.25, 1.5, 1.4], [cx, cz, 1.35, 1.35], [4.45, 3.3, 0.85, 0.85],
+    [fx + 0.3, fz, 2.1, 3.1], [fx + 0.1, fz + 1.55, 1.1, 1.1], [-4.2, -3.3, 1.2, 1.0],
+    [0, ROOM.z, ROOM.x * 2.2, 1.5], [-0.8, -ROOM.z, ROOM.x * 1.75, 1.5], [-ROOM.x, 0, 1.5, ROOM.z * 2.2], [ROOM.x, 0, 1.5, ROOM.z * 2.2],
+  ];
+  const patches = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: tex.patch, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), feet.length);
+  feet.forEach(([x, z, w, d], i) => patches.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, 0.006, z), new THREE.Quaternion(), new THREE.Vector3(w, 1, d))));
+  patches.renderOrder = 1;
+  group.add(patches);
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 12).scale(1, 2.1, 1), std({ color: 0xffe2b0, map: tex.cloth, emissive: 0xffa540, emissiveIntensity: 0.05, roughness: 0.2, transparent: true, opacity: 0.85 }));
   bulb.position.copy(lampAt);
   const hanging = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 14), std({ color: 0xffe8c4, map: tex.cloth, emissive: 0xffb050, emissiveIntensity: 0.05, roughness: 0.3 }));
@@ -414,8 +508,11 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
 
   const washClean = new THREE.Color(0x9fb0ae);
   const washNow = washClean.clone();
+  const washTone = new THREE.Color();
 
   return {
+    chimneyAt: new THREE.Vector3(-ROOM.x - 0.72, 5.6, fz),
+    setSeason(season) { shingle.color.set(season === 'winter' ? 0xf2f6fb : 0x8a7a6a); },
     group, board: canvasBoard, face, frame, gallery, rack, pigments, washAt, bowlAt, mortarAt, jarAt, lampAt, fireAt, nuts,
     sillAt: new THREE.Vector3(2.02, WINDOW.bottom + 0.025, -3.93),
     solids: [
@@ -435,23 +532,34 @@ export function buildCabin(kit: Kit, tex: Surfaces): Cabin {
       if (paint) { jarMaterial.color.copy(paint); jarMaterial.emissive.copy(paint); }
     },
     grind() { grinding = 1.4; },
-    update(dt, clock, dusk, lamp, stoke, calm) {
+    update(dt, clock, light, lamp, stoke, calm) {
+      const dusk = light.dusk;
       grinding = Math.max(0, grinding - dt);
       const swing = Math.min(1, grinding * 3);
       pestle.rotation.set(0.42 * mix(1, Math.cos(clock * 13), swing), 0, -0.42 * mix(1, Math.sin(clock * 13), swing));
 
       const speed = calm ? 0.35 : 1;
+      heat.uClock.value = clock * speed;
       flames.forEach((f, i) => {
         const n = Math.sin(clock * 7 * speed + i * 2.1) * 0.5 + Math.sin(clock * 11.3 * speed + i) * 0.5;
         const h = (0.5 + n * 0.1 - Math.abs(i - 2.5) * 0.07) * (1 + stoke * 0.7);
-        f.scale.set(1, h * 1.5, 0.42 + n * 0.04);
-        f.position.y = 0.22 + h * 0.5;
+        f.scale.set(1, h * 1.35, 0.4 + n * 0.03);
+        f.position.y = 0.14 + h * 0.675;
       });
-      fireLight.intensity = (7 + Math.sin(clock * 9 * speed) * 0.7 + Math.sin(clock * 14.7 * speed) * 0.5) * (1 + dusk * 0.7 + stoke);
+      fireLight.intensity = (4.6 + Math.sin(clock * 9 * speed) * 0.7 + Math.sin(clock * 14.7 * speed) * 0.5) * (1 + dusk * 1.1 + stoke);
       const on = Math.max(lamp, dusk * 0.7);
       lampLight.intensity = on * 9;
       hanging.material.emissiveIntensity = 0.05 + on * 2.2;
       bulb.material.emissiveIntensity = 0.05 + on * 2.4;
+      tube.material.emissiveIntensity = on * 2.6;
+      dayLight.color.copy(light.fill).lerp(washTone.set(0xffe2b8), 0.35);
+      dayLight.intensity = 9 * (1 - dusk * 0.82) * light.power;
+      // Beams only while the sun stands on the valley side and low enough to look in.
+      beam.uDir.value.copy(light.sun).negate();
+      beam.uColor.value.copy(light.beam);
+      beam.uPower.value = 0.03 * smooth(0.12, 0.6, -light.sun.z) * smooth(0.72, 0.3, light.sun.y) * light.power;
+      beam.uClock.value = calm ? 0 : clock;
+      beams.visible = beam.uPower.value > 0.001;
       washNow.lerp(washClean, dt * 0.01);
       washMaterial.color.copy(washNow);
     },

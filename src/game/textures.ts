@@ -40,6 +40,8 @@ const tiled = (f: (x: number, y: number) => number, x: number, y: number): numbe
 export interface Surfaces {
   wood: THREE.CanvasTexture;
   planks: THREE.CanvasTexture;
+  /** Peeled pine: long grain that bends around knots, with a few drying cracks. */
+  timber: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
   stone: THREE.CanvasTexture;
   cloth: THREE.CanvasTexture;
@@ -47,6 +49,9 @@ export interface Surfaces {
   ground: THREE.CanvasTexture;
   water: THREE.CanvasTexture;
   glow: THREE.CanvasTexture;
+  dot: THREE.CanvasTexture;
+  /** One soft, uneven puff, for clouds. */
+  puff: THREE.CanvasTexture;
   patch: THREE.CanvasTexture;
 }
 
@@ -66,6 +71,22 @@ export function makeSurfaces(kit: Kit): Surfaces {
     const tone = 0.8 + noise(row * 7.3, 3) * 0.32;
     const g = tiled((a, b) => grain(a + row * 0.31, b * 1.3 + row), x, y) * tone * seam;
     return [g, g * 0.96, g * 0.9];
+  }, true);
+  const knots = [[0.12, 0.2, 0.03], [0.55, 0.62, 0.038], [0.83, 0.34, 0.024], [0.36, 0.88, 0.028], [0.7, 0.08, 0.022]];
+  const wrapped = (d: number): number => d - Math.round(d);
+  const timber = fill(kit, 384, (x, y) => {
+    let bent = y;
+    let dark = 0;
+    for (const [kx, ky, r] of knots) {
+      const dx = wrapped(x - kx);
+      const dy = wrapped(y - ky);
+      const d = (dx * dx) / (r * r * 7) + (dy * dy) / (r * r * 1.6);
+      if (d > 9) continue;
+      bent -= dy * Math.exp(-d) * 0.78;
+      dark += Math.exp(-d * 5);
+    }
+    const g = tiled((a, b) => 0.6 + fbm(a * 2.4, b * 22, 3) * 0.42 + (noise(a * 7, b * 120) - 0.5) * 0.13 - (noise(a * 2.2 + 9, b * 34) > 0.87 ? 0.17 : 0), x, bent);
+    return [g * (1.02 - dark * 0.3), g * (0.985 - dark * 0.42), g * (0.93 - dark * 0.5)];
   }, true);
   const bark = fill(kit, 256, (x, y) => {
     const g = 0.62 + tiled((a, b) => fbm(a * 5, b * 22, 3), x, y) * 0.46;
@@ -119,8 +140,22 @@ export function makeSurfaces(kit: Kit): Surfaces {
     return texture;
   };
   const glow = round(64, [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,0.55)'], [1, 'rgba(255,255,255,0)']]);
+  const soft = kit.canvas2d(128, 128);
+  const softCtx = soft.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+  const cloud = softCtx.createImageData(128, 128);
+  for (let y = 0; y < 128; y += 1) for (let x = 0; x < 128; x += 1) {
+    const d = Math.hypot(x - 63.5, y - 63.5) / 63.5;
+    const n = fbm(x * 0.055 + 3, y * 0.055 + 8, 4);
+    const k = (y * 128 + x) * 4;
+    const v = 226 + n * 29;
+    cloud.data.set([v, v, v, clamp((1 - d) * 2.3 - (1 - n) * 1.15, 0, 1) * clamp((1 - d) * 5, 0, 1) * 255], k);
+  }
+  softCtx.putImageData(cloud, 0, 0);
+  const puff = new THREE.CanvasTexture(soft);
+  puff.colorSpace = THREE.SRGBColorSpace;
+  const dot = round(32, [[0, 'rgba(255,255,255,1)'], [0.6, 'rgba(255,255,255,0.95)'], [0.85, 'rgba(255,255,255,0)'], [1, 'rgba(255,255,255,0)']]);
   const patch = round(64, [[0, 'rgba(0,0,0,0.6)'], [0.5, 'rgba(0,0,0,0.38)'], [1, 'rgba(0,0,0,0)']]);
-  return { wood, planks, bark, stone, cloth, fleck, ground, water, glow, patch };
+  return { wood, planks, timber, bark, stone, cloth, fleck, ground, water, glow, dot, puff, patch };
 }
 
 /** A round braided rug. */

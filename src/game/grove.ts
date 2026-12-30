@@ -13,6 +13,8 @@ interface Part { mesh: THREE.InstancedMesh; tinted: boolean }
 interface Grown { thing: Thing; age: number; turn: number; matrix: THREE.Matrix4 }
 
 const GROW = 1.5;
+/** How far off the ground leaves must hang to walk under them. */
+const HEAD = 2.05;
 /** Seconds a planted acorn takes to become a tree in dry weather. Rain makes it quicker. */
 export const OAK_GROW = 120;
 const white = new THREE.Color(0xffffff);
@@ -94,6 +96,33 @@ class Grove {
   }
 }
 
+/** Small pointed leaves standing off a surface, so a crown ends in leaves and not in a smooth edge. */
+function leaves(points: Array<{ at: THREE.Vector3; out: THREE.Vector3; shade: number }>, size: number, long: number, seed: number): THREE.BufferGeometry {
+  const rand = makeRng(seed);
+  const at: number[] = [];
+  const facing: number[] = [];
+  const uv: number[] = [];
+  const color: number[] = [];
+  const side = new THREE.Vector3();
+  const tip = new THREE.Vector3();
+  for (const p of points) {
+    side.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).cross(p.out).normalize();
+    tip.copy(p.out).multiplyScalar(0.5).addScaledVector(side.clone().cross(p.out), 0.9 * (rand() - 0.2)).normalize();
+    const s = size * (0.7 + rand() * 0.6);
+    const base = p.at.clone().addScaledVector(p.out, -s * 0.25);
+    const mid = base.clone().addScaledVector(tip, s * long * 0.5);
+    const [l, r, end] = [mid.clone().addScaledVector(side, -s * 0.42), mid.clone().addScaledVector(side, s * 0.42), base.clone().addScaledVector(tip, s * long)];
+    const c = p.shade * (0.84 + rand() * 0.4);
+    for (const v of [base, l, end, base, end, r]) { at.push(v.x, v.y, v.z); facing.push(p.out.x, p.out.y, p.out.z); uv.push(v.x * 3, v.y * 3); color.push(c * 1.02, c, c * 0.88); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(facing, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  return g;
+}
+
 function firShape(snow: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const rand = makeRng(9);
@@ -122,6 +151,16 @@ function firShape(snow: boolean): THREE.BufferGeometry {
     g.rotateY(i * 0.7);
     g.computeVertexNormals();
     parts.push(g);
+    // Twigs hang past the edge of each tier.
+    const rim: Array<{ at: THREE.Vector3; out: THREE.Vector3; shade: number }> = [];
+    const many = Math.round(26 - k * 14);
+    for (let n = 0; n < many; n += 1) {
+      const a = (n / many) * Math.PI * 2 + rand() * 0.2;
+      const in1 = 0.72 + rand() * 0.3;
+      const out = new THREE.Vector3(Math.cos(a), -0.35, Math.sin(a)).normalize();
+      rim.push({ at: new THREE.Vector3(Math.cos(a) * radius * in1, 0.3 + k * 0.6 - height * (in1 - 0.5) - 0.03, Math.sin(a) * radius * in1), out, shade: snow ? 1.5 : 0.82 + k * 0.14 });
+    }
+    parts.push(leaves(rim, 0.05 - k * 0.018, 1.7, i + 60));
   }
   return join(parts);
 }
@@ -139,27 +178,54 @@ function crownShape(): THREE.BufferGeometry {
       color.set([s, s, s * 0.94], n * 3);
     }
     g.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    const spots: Array<{ at: THREE.Vector3; out: THREE.Vector3; shade: number }> = [];
+    for (let n = 0; n < 64; n += 1) {
+      const v = Math.floor(rand() * p.count);
+      const out = new THREE.Vector3().fromBufferAttribute(g.attributes.normal, v);
+      spots.push({ at: new THREE.Vector3().fromBufferAttribute(p, v).add(new THREE.Vector3(x, y, z)), out, shade: 0.8 + out.y * 0.26 });
+    }
+    parts.push(leaves(spots, 0.056, 1.5, Math.round(r * 1000)));
     g.translate(x, y, z);
     parts.push(g);
   }
   return join(parts);
 }
 
+/** A cloud is a heap of soft puffs that always face the eye. Each keeps its middle, its reach and how high it sits. */
 function cloudShape(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
   const rand = makeRng(33);
-  for (let i = 0; i < 11; i += 1) {
-    const x = (i / 10 - 0.5) * 1.7;
-    const r = (0.2 + (1 - Math.abs(x)) * 0.26) * (0.8 + rand() * 0.4);
-    const g = lumpy(new THREE.IcosahedronGeometry(r, 3), 0.5, 5, i * 7);
-    g.scale(1.15, 0.85, 1);
-    g.translate(x, r * 0.55 + (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.4);
-    const p = g.attributes.position;
-    for (let n = 0; n < p.count; n += 1) if (p.getY(n) < 0) p.setY(n, p.getY(n) * 0.25);
-    g.computeVertexNormals();
-    parts.push(tint(g, 0xffffff));
+  const at: number[] = [];
+  const off: number[] = [];
+  const uv: number[] = [];
+  const color: number[] = [];
+  const index: number[] = [];
+  const count = 26;
+  for (let i = 0; i < count; i += 1) {
+    const x = ((i * 0.618) % 1 - 0.5) * 1.75;
+    const crown = 1 - Math.abs(x) * 0.95;
+    const high = i < 9 ? 0 : rand() * crown;
+    const r = (0.24 + crown * 0.22) * (0.8 + rand() * 0.45) * (1 - high * 0.25);
+    const y = 0.16 + high * 0.46;
+    const z = (rand() - 0.5) * 0.35;
+    const flip = rand() < 0.5 ? 1 : 0;
+    const lit = 0.74 + high * 0.24;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      at.push(x, y, z);
+      off.push(sx * r * 1.3, sy * r, high);
+      uv.push(flip ? (1 - sx) / 2 : (1 + sx) / 2, (1 + sy) / 2);
+      color.push(lit, lit, lit);
+    }
+    const n = i * 4;
+    index.push(n, n + 1, n + 2, n, n + 2, n + 3);
   }
-  return join(parts);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(at.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setAttribute('aOff', new THREE.Float32BufferAttribute(off, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  g.setIndex(index);
+  return g;
 }
 
 function mountainShape(): THREE.BufferGeometry {
@@ -188,7 +254,7 @@ function mountainShape(): THREE.BufferGeometry {
   return g;
 }
 
-function cabinShapes(): { walls: THREE.BufferGeometry; rest: THREE.BufferGeometry; glass: THREE.BufferGeometry } {
+function cabinShapes(): { walls: THREE.BufferGeometry; roof: THREE.BufferGeometry; rest: THREE.BufferGeometry; glass: THREE.BufferGeometry } {
   const walls: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 7; i += 1) {
     const y = 0.05 + i * 0.075;
@@ -201,16 +267,17 @@ function cabinShapes(): { walls: THREE.BufferGeometry; rest: THREE.BufferGeometr
     walls.push(gable);
   }
   const rest: THREE.BufferGeometry[] = [];
+  const roof: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    rest.push(tint(new THREE.BoxGeometry(1.2, 0.045, 0.6).rotateX(side * 0.68).translate(0, 0.7, side * 0.22), 0x5d463c, 0.2));
-    for (let i = 0; i < 3; i += 1) rest.push(tint(new THREE.BoxGeometry(1.22, 0.03, 0.02).rotateX(side * 0.68).translate(0, 0.84 - i * 0.115, side * (0.085 + i * 0.145)), 0x43322b));
+    roof.push(tint(new THREE.BoxGeometry(1.2, 0.045, 0.6).rotateX(side * 0.68).translate(0, 0.7, side * 0.22), 0xffffff, 0.2));
+    for (let i = 0; i < 3; i += 1) roof.push(tint(new THREE.BoxGeometry(1.22, 0.03, 0.02).rotateX(side * 0.68).translate(0, 0.84 - i * 0.115, side * (0.085 + i * 0.145)), 0xc4c4c4));
   }
   rest.push(tint(new THREE.BoxGeometry(0.15, 0.5, 0.15).translate(0.28, 0.93, 0.05), 0x8d8478, 0.25));
   rest.push(tint(new THREE.BoxGeometry(0.17, 0.36, 0.03).translate(-0.2, 0.19, 0.375), 0x4a2d1c));
   rest.push(tint(new THREE.BoxGeometry(0.42, 0.05, 0.2).translate(-0.2, 0.015, 0.47), 0x7c5a3c));
   for (const x of [0.15, 0.33]) rest.push(tint(new THREE.BoxGeometry(0.03, 0.2, 0.03).translate(x - 0.09, 0.3, 0.382), 0xd9ccb0));
   const glass = [new THREE.BoxGeometry(0.17, 0.17, 0.02).translate(0.16, 0.3, 0.378), new THREE.BoxGeometry(0.02, 0.17, 0.17).translate(0.512, 0.3, 0), new THREE.BoxGeometry(0.02, 0.17, 0.17).translate(-0.512, 0.3, 0)];
-  return { walls: join(walls), rest: join(rest), glass: join(glass) };
+  return { walls: join(walls), roof: join(roof), rest: join(rest), glass: join(glass) };
 }
 
 function flowerShapes(): { heads: THREE.BufferGeometry; stems: THREE.BufferGeometry } {
@@ -223,13 +290,24 @@ function flowerShapes(): { heads: THREE.BufferGeometry; stems: THREE.BufferGeome
     const h = 0.1 + rand() * 0.13;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
-    stems.push(tint(new THREE.CylinderGeometry(0.004, 0.007, h, 4, 1, true).translate(x, h / 2, z), 0x5f8440, 0.4, i + 1));
-    stems.push(tint(new THREE.ConeGeometry(0.018, h * 0.7, 3, 1, true).rotateZ(0.5).translate(x + 0.02, h * 0.3, z), 0x6c9448, 0.4, i + 3));
-    const petals = new THREE.ConeGeometry(0.036, 0.026, 7, 1).rotateX(Math.PI).rotateZ((rand() - 0.5) * 0.7).translate(x, h, z);
-    heads.push(tint(petals, new THREE.Color().setScalar(0.8 + rand() * 0.4)));
-    heads.push(tint(new THREE.IcosahedronGeometry(0.012, 0).translate(x, h + 0.013, z), 0xffe9a0));
+    stems.push(tint(new THREE.CylinderGeometry(0.003, 0.0055, h, 4, 1, true).translate(x, h / 2, z), 0x6d9247, 0.3, i + 1));
+    // Two leaves at the foot, and six petals round an eye.
+    for (const s of [0, 2.4]) {
+      const out = new THREE.Vector3(Math.cos(a + s), 0.6, Math.sin(a + s)).normalize();
+      stems.push(tint(leaves([{ at: new THREE.Vector3(x, h * 0.12, z), out, shade: 1 }], 0.03, 2.6, i * 3 + 1), 0x73994c, 0.3, i + 3));
+    }
+    const lean = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler((rand() - 0.5) * 0.8, rand() * 6, (rand() - 0.5) * 0.8)).setPosition(x, h, z);
+    const shade = 0.86 + rand() * 0.3;
+    for (let n = 0; n < 6; n += 1) {
+      const petal = new THREE.CircleGeometry(0.0165, 5).scale(1.35, 0.85, 1).translate(0.0235, 0, 0).rotateX(-Math.PI / 2).rotateZ(0.32).rotateY(n * 1.0472);
+      heads.push(tint(petal.applyMatrix4(lean), new THREE.Color().setScalar(shade * (n % 2 ? 1 : 0.92))));
+    }
+    heads.push(tint(new THREE.IcosahedronGeometry(0.0095, 1).applyMatrix4(lean).translate(0, 0.004, 0), 0xffd76a));
   }
-  return { heads: join(heads), stems: join(stems) };
+  const [head, stem] = [join(heads), join(stems)];
+  // Small enough to be lit as the meadow is.
+  for (const g of [head, stem]) for (let n = 0; n < g.attributes.normal.count; n += 1) { g.attributes.normal.setXYZ(n, 0, 1, 0); g.attributes.uv.setXY(n, 0.31, 0.62); }
+  return { heads: head, stems: stem };
 }
 
 export class Groves {
@@ -239,6 +317,7 @@ export class Groves {
   private readonly oaks: Grove;
   private readonly fir: { summer: THREE.InstancedMesh; winter: THREE.InstancedMesh };
   private readonly glass: THREE.MeshStandardMaterial;
+  private readonly roof: THREE.MeshStandardMaterial;
   private readonly cloudMaterial: THREE.MeshStandardMaterial;
   private readonly patches: THREE.InstancedMesh;
   private readonly mounds: THREE.InstancedMesh;
@@ -246,13 +325,20 @@ export class Groves {
   private patchCount = 0;
   private moundCount = 0;
   private readonly wind = { value: 0 };
+  private readonly through = { value: new THREE.Color() };
+  private readonly foot = { value: new THREE.Color() };
 
   constructor(kit: Kit, tex: Surfaces) {
     const leafy = (rough: number): THREE.MeshStandardMaterial => {
       const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 0.7, side: THREE.DoubleSide });
       m.onBeforeCompile = (shader) => {
         shader.uniforms.uWind = this.wind;
+        shader.uniforms.uThrough = this.through;
         shader.vertexShader = `uniform float uWind;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n  float sway = sin(uWind * 1.3 + instanceMatrix[3][0] * 0.21 + instanceMatrix[3][2] * 0.17) * 0.022 * position.y * position.y;\n  transformed.x += sway;\n  transformed.z += sway * 0.6 + sin(uWind * 3.1 + position.x * 9.0) * 0.004 * position.y;');
+        // Daylight comes through leaves, so the shade under a tree is green and not black.
+        shader.fragmentShader = `uniform vec3 uThrough;\n${shader.fragmentShader}`
+          .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
+          .replace('#include <opaque_fragment>', 'outgoingLight += diffuseColor.rgb * uThrough;\n#include <opaque_fragment>');
       };
       return m;
     };
@@ -272,11 +358,32 @@ export class Groves {
     this.fir = { summer: summer.mesh, winter: winter.mesh };
     const firTrunk = make(new THREE.CylinderGeometry(0.018, 0.034, 0.5, 7).translate(0, 0.25, 0), bark, 90, true, false);
     const trunk = join([new THREE.CylinderGeometry(0.022, 0.045, 0.6, 8).translate(0, 0.3, 0), new THREE.CylinderGeometry(0.01, 0.018, 0.3, 6).translate(0, 0.15, 0).rotateZ(0.6).translate(0, 0.36, 0), new THREE.CylinderGeometry(0.01, 0.018, 0.3, 6).translate(0, 0.15, 0).rotateZ(-0.65).translate(0, 0.33, 0)]);
-    this.cloudMaterial = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 0.6, emissive: 0xffffff, emissiveIntensity: 0.3, transparent: true, opacity: 0.94 });
-    const rock = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 2 });
+    this.cloudMaterial = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, map: tex.puff, emissive: 0xffffff, emissiveIntensity: 0.2, transparent: true, depthWrite: false });
+    this.cloudMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = `attribute vec3 aOff; varying float vHigh;\n${shader.vertexShader}`.replace('#include <project_vertex>', `vHigh = aOff.z;
+  vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(transformed, 1.0);
+  mvPosition.xy += aOff.xy * vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz) * 1.25);
+  gl_Position = projectionMatrix * mvPosition;`);
+      // Each puff is lit as a ball, and the whole heap from above.
+      shader.fragmentShader = `varying float vHigh;\n${shader.fragmentShader}`.replace('#include <normal_fragment_begin>', `float faceDirection = 1.0;
+vec2 ball = vMapUv * 2.0 - 1.0;
+vec3 sky = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+vec3 normal = normalize(vec3(ball * 0.75, sqrt(max(0.0, 1.0 - dot(ball, ball))) * 0.6 + 0.1) + sky * (0.25 + vHigh * 0.7));
+vec3 nonPerturbedNormal = normal;`);
+    };
+    const rock = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, map: tex.fleck, bumpMap: tex.fleck, bumpScale: 2 });
+    rock.onBeforeCompile = (shader) => {
+      // The foot of a mountain is the same green as the hills it stands among, in tongues that run up its hollows.
+      shader.uniforms.uFoot = this.foot;
+      shader.vertexShader = `varying vec3 vRise;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRise = position;');
+      shader.fragmentShader = `uniform vec3 uFoot; varying vec3 vRise;\n${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_fragment>
+  float tongue = sin(vRise.x * 21.0 + vRise.z * 13.0) * 0.03 + sin(vRise.z * 37.0 - vRise.x * 17.0) * 0.02;
+  diffuseColor.rgb = mix(diffuseColor.rgb, uFoot * (0.75 + 0.4 * fract(sin(dot(floor(vRise.xz * 60.0), vec2(12.9, 78.2))) * 437.5)), smoothstep(0.36, 0.22, vRise.y + tongue));`);
+    };
     const c = cabinShapes();
     const log = new THREE.MeshStandardMaterial({ roughness: 0.88, map: tex.wood, bumpMap: tex.wood, bumpScale: 1.5 });
     const plain = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true, map: tex.wood, bumpMap: tex.wood, bumpScale: 1.5 });
+    this.roof = new THREE.MeshStandardMaterial({ color: 0x5d463c, roughness: 0.88, vertexColors: true, map: tex.wood, bumpMap: tex.wood, bumpScale: 1.5 });
     this.glass = new THREE.MeshStandardMaterial({ color: 0x2c2a26, roughness: 0.25, map: tex.fleck, emissive: 0xffb04a, emissiveIntensity: 0.5 });
     const f = flowerShapes();
     const crown = crownShape();
@@ -287,11 +394,11 @@ export class Groves {
       leaf: new Grove([make(crown, leaves, 80, true, true), make(trunk, bark, 80, true, false)], 80, (t, k, out) => out.set(t.size * k * 1.12, t.size * k, t.size * k * 1.12)),
       cloud: new Grove([make(cloudShape(), this.cloudMaterial, 30, false, true)], 30, (t, k, out) => out.set(t.size * k, t.size * k * (t.mist ? 0.4 : 0.72), t.size * k * 0.8)),
       mountain: new Grove([make(mountainShape(), rock, 16, false, true)], 16, (t, k, out) => out.set(t.size * (0.5 + 0.5 * k), t.size * k, t.size * (0.5 + 0.5 * k) * 0.8)),
-      cabin: new Grove([make(c.walls, log, 14, true, true), make(c.rest, plain, 14, true, false), make(c.glass, this.glass, 14, false, false)], 14, even),
+      cabin: new Grove([make(c.walls, log, 14, true, true), make(c.roof, this.roof, 14, true, false), make(c.rest, plain, 14, true, false), make(c.glass, this.glass, 14, false, false)], 14, even),
       flower: new Grove([make(f.heads, petal, 70, false, true), make(f.stems, petal, 70, false, false)], 70, (t, k, out) => out.set(t.size * k, t.size * k * 1.15, t.size * k)),
     };
 
-    this.oaks = new Grove([make(crown, leaves, 24, true, true), make(trunk, bark, 24, true, false)], 24, (t, k, out) => out.set(t.size * k * 1.2, t.size * k, t.size * k * 1.2), OAK_GROW);
+    this.oaks = new Grove([make(crown, leaves, 24, true, true), make(trunk, bark, 24, true, false)], 24, (t, k, out) => out.set(t.size * k * 1.2, t.size * k * 1.25, t.size * k * 1.2), OAK_GROW);
 
     const patchMaterial = new THREE.MeshBasicMaterial({ map: tex.patch, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.patches = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), patchMaterial, 220);
@@ -306,7 +413,9 @@ export class Groves {
     this.group.add(this.mounds);
   }
 
-  clear(season: Season, grass: THREE.Color): void {
+  clear(season: Season, grass: THREE.Color, far: THREE.Color): void {
+    this.foot.value.copy(far);
+    this.roof.color.set(season === 'winter' ? 0xf0f5fb : 0x5d463c);
     this.fir.summer.visible = season !== 'winter';
     this.fir.winter.visible = season === 'winter';
     for (const g of [this.groves.fir, this.groves.leaf, this.groves.cloud, this.groves.mountain, this.groves.cabin, this.groves.flower, this.oaks]) g.clear();
@@ -360,18 +469,26 @@ export class Groves {
   /** Trunks and cabin walls the player walks around. */
   solids(near: THREE.Vector3): Circle[] {
     const out: Circle[] = [];
-    for (const g of [this.groves.fir, this.groves.leaf, this.groves.cabin, this.oaks]) for (const { thing } of g.grown) {
-      if (Math.abs(thing.pos.x - near.x) < 9 && Math.abs(thing.pos.z - near.z) < 9) out.push({ x: thing.pos.x, z: thing.pos.z, r: thing.size * (thing.kind === 'cabin' ? 0.56 : 0.05) });
+    for (const g of [this.groves.fir, this.groves.leaf, this.groves.cabin, this.oaks]) for (const { thing, matrix } of g.grown) {
+      if (Math.abs(thing.pos.x - near.x) > 9 || Math.abs(thing.pos.z - near.z) > 9) continue;
+      const wide = Math.hypot(matrix.elements[0], matrix.elements[2]);
+      const tall = matrix.elements[5];
+      // Under a tall crown the player walks up to the trunk. Branches at head height keep them outside.
+      const r = thing.kind === 'cabin' ? thing.size * 0.56 : thing.kind === 'fir' ? Math.min(wide * 0.25, 2.4) : tall * 0.36 < HEAD ? wide * 0.42 : wide * 0.05;
+      out.push({ x: thing.pos.x, z: thing.pos.z, r });
     }
     return out;
   }
 
+  /** Leafy trees, painted and planted. */
+  get leafy(): Thing[] { return [...this.groves.leaf.grown, ...this.oaks.grown.filter((g) => g.age >= OAK_GROW)].map((g) => g.thing); }
   get cabins(): Thing[] { return this.groves.cabin.grown.map((g) => g.thing); }
 
   update(dt: number, clock: number, calm: boolean, dusk: number, sky: THREE.Color, rain: number, damp: number): void {
     this.wind.value = clock * (calm ? 0.4 : 1);
     this.glass.emissiveIntensity = 0.25 + dusk * 2.4;
     this.cloudMaterial.emissive.copy(sky);
+    this.through.value.copy(sky).multiplyScalar(0.2 * (1 - dusk * 0.8));
     this.groves.fir.update(dt, clock, calm, 0);
     this.groves.leaf.update(dt, clock, calm, 0);
     this.groves.cloud.update(dt, clock, calm, calm ? 1 : 5);

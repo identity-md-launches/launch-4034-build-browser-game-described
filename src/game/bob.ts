@@ -41,10 +41,14 @@ export class Bob {
 
   constructor(kit: Kit, tex: Surfaces) {
     const std = (color: number, roughness: number, map: THREE.Texture, bump = 1): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness, map, bumpMap: map, bumpScale: bump });
-    const skin = std(0xd9a07c, 0.62, tex.cloth, 0.2);
-    const shirt = std(0xb9cfdf, 0.9, tex.cloth, 0.6);
-    const jeans = std(0x3d5678, 0.93, tex.cloth, 0.8);
-    const hair = std(0x6b4527, 0.98, tex.fleck, 2.5);
+    const weave = tex.cloth.clone();
+    weave.repeat.set(5, 5);
+    weave.needsUpdate = true;
+    const skin = std(0xe8ad88, 0.6, tex.ground, 0.15);
+    const flush = std(0xe59a7c, 0.62, tex.ground, 0.15);
+    const shirt = std(0xbdd4e6, 0.9, weave, 0.5);
+    const jeans = std(0x45628a, 0.93, weave, 0.8);
+    const hair = std(0x7a4f2c, 0.96, tex.ground, 1.4);
     const leather = std(0x5a3a26, 0.6, tex.fleck, 0.6);
     const wood = std(0xa8794a, 0.7, tex.wood, 1.5);
     const metal = new THREE.MeshStandardMaterial({ color: 0xc8c2b4, roughness: 0.35, metalness: 0.8, map: tex.fleck });
@@ -92,14 +96,14 @@ export class Bob {
     add(this.head, new THREE.SphereGeometry(0.1, 24, 18).scale(0.94, 1.2, 1), skin, 0, 0.09, 0.02);
     const curls = new Builder();
     const rand = makeRng(17);
-    for (let i = 0; i < 95; i += 1) {
+    for (let i = 0; i < 150; i += 1) {
       const a = i * 2.39996;
-      const y = 1 - (i / 94) * 1.5;
+      const y = 1 - (i / 149) * 1.5;
       const r = Math.sqrt(Math.max(0, 1 - y * y));
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       if (z > 0.42 && y < 0.62) continue;
-      curls.add(hair, lumpy(new THREE.IcosahedronGeometry(0.05 + rand() * 0.016, 2), 0.7, 26, i), x * 0.148, 0.15 + y * 0.142, z * 0.142 - 0.016);
+      curls.add(hair, lumpy(new THREE.IcosahedronGeometry(0.034 + rand() * 0.02, 2), 0.7, 34, i), x * (0.142 + rand() * 0.022), 0.15 + y * (0.138 + rand() * 0.02), z * 0.142 - 0.016, 0, 0, 0, new THREE.Color().setScalar(0.74 + rand() * 0.5));
     }
     curls.add(hair, new THREE.SphereGeometry(0.143, 18, 14), 0, 0.15, -0.03);
     // Beard, moustache and brows.
@@ -110,15 +114,20 @@ export class Bob {
     }
     for (const s of [-1, 1]) {
       curls.add(hair, new THREE.CapsuleGeometry(0.0125, 0.034, 4, 8).rotateZ(Math.PI / 2 + s * 0.24), s * 0.024, 0.054, 0.119);
-      curls.add(hair, new THREE.CapsuleGeometry(0.0065, 0.027, 4, 8).rotateZ(Math.PI / 2 - s * 0.12), s * 0.036, 0.139, 0.114);
+      curls.add(hair, new THREE.CapsuleGeometry(0.0065, 0.027, 4, 8).rotateZ(Math.PI / 2 + s * 0.16), s * 0.037, 0.147, 0.117);
     }
     curls.build(this.head);
     add(this.head, new THREE.SphereGeometry(0.018, 14, 10).scale(0.9, 1.35, 1.1), skin, 0, 0.085, 0.127);
+    const smile = add(this.head, new THREE.TorusGeometry(0.023, 0.0038, 8, 18, Math.PI * 0.8).rotateZ(Math.PI * 1.1).scale(1.1, 0.72, 1), std(0xb8604e, 0.5, tex.ground, 0.1), 0, 0.046, 0.12);
+    smile.castShadow = false;
+    for (const s of [-1, 1]) add(this.head, new THREE.SphereGeometry(0.023, 16, 12).scale(1, 0.82, 0.6), flush, s * 0.052, 0.084, 0.092);
+    for (let i = 0; i < 4; i += 1) add(this.upper, new THREE.CylinderGeometry(0.0085, 0.0085, 0.006, 14).rotateX(Math.PI / 2), white, 0, 0.09 + i * 0.09, [0.133, 0.136, 0.144, 0.149][i]);
     this.mouth = add(this.head, new THREE.SphereGeometry(0.016, 12, 8).scale(1.2, 0.35, 0.5), dark, 0, 0.034, 0.119);
     for (const s of [-1, 1]) {
-      add(this.head, new THREE.SphereGeometry(0.0155, 14, 10).scale(1.05, 0.8, 0.55), white, s * 0.036, 0.113, 0.106);
-      add(this.head, new THREE.SphereGeometry(0.0078, 12, 8).scale(1, 1, 0.5), dark, s * 0.0355, 0.112, 0.1138);
-      const lid = add(this.head, new THREE.SphereGeometry(0.0168, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.06, 0.84, 0.66), skin, s * 0.036, 0.113, 0.106);
+      add(this.head, new THREE.SphereGeometry(0.0185, 18, 12).scale(1.08, 0.86, 0.6), white, s * 0.037, 0.115, 0.107);
+      add(this.head, new THREE.SphereGeometry(0.0096, 14, 10).scale(1, 1, 0.45), std(0x3c2a20, 0.12, tex.ground, 0), s * 0.036, 0.1145, 0.1162);
+      add(this.head, new THREE.SphereGeometry(0.0024, 8, 6), white, s * 0.036 + 0.003, 0.1185, 0.12);
+      const lid = add(this.head, new THREE.SphereGeometry(0.0196, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.08, 0.88, 0.72), skin, s * 0.037, 0.115, 0.107);
       this.lids.push(lid);
       add(this.head, new THREE.SphereGeometry(0.02, 12, 8).scale(0.45, 0.95, 0.75), skin, s * 0.096, 0.085, 0.005);
     }
@@ -216,7 +225,7 @@ export class Bob {
     this.mouth.scale.y = calm ? 0.7 : speaks;
     this.blink -= dt;
     if (this.blink < -0.13) this.blink = 2 + Math.random() * 4;
-    for (const lid of this.lids) lid.rotation.x = this.blink < 0 ? 1.35 : 0.22;
+    for (const lid of this.lids) lid.rotation.x = this.blink < 0 ? 1.35 : -0.32;
     // Painting arm: quick little touches while he works, at rest otherwise.
     const busy = this.talking > 0 ? 0 : Math.min(1, this.working);
     const dabs = Math.sin(clock * 11) * 0.055 * busy;

@@ -15,7 +15,11 @@ const calmGlints = {
   fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vAt;
 void main() {
   vec3 c = texture2D(tDiffuse, vAt).rgb;
-  gl_FragColor = vec4(c.r == c.r && c.g == c.g && c.b == c.b ? clamp(c, 0.0, 7.0) : vec3(0.0), 1.0);
+  bool bad = any(isnan(c)) || any(isinf(c));
+  c = bad ? vec3(0.0) : clamp(c, 0.0, 5.0);
+  // The corners fall away a little, as they do to the eye.
+  float edge = smoothstep(0.42, 0.95, length((vAt - 0.5) * vec2(1.12, 1.0)));
+  gl_FragColor = vec4(c * (1.0 - edge * 0.3), 1.0);
 }`,
 };
 
@@ -23,13 +27,13 @@ void main() {
 export function surroundings(kit: Kit): THREE.Texture {
   const scene = new THREE.Scene();
   const flat = (color: number, power: number): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide });
-  const shell = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), [flat(0x8a6a4c, 0.7), flat(0x8a6a4c, 0.7), flat(0xcfdcea, 1.2), flat(0x6a5236, 0.6), flat(0x7a6048, 0.7), flat(0xa8c4dc, 1.0)]);
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), [flat(0x9a8a78, 0.8), flat(0x9a8a78, 0.8), flat(0xd6dee6, 1.2), flat(0x7a6a56, 0.65), flat(0x94826e, 0.8), flat(0xb4c8d8, 1.0)]);
   shell.geometry.scale(-1, 1, 1);
   scene.add(shell);
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(11, 6), flat(0xdcecff, 5));
   pane.position.set(0, 1.5, -9.8);
   scene.add(pane);
-  const fire = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2).rotateY(Math.PI / 2), flat(0xff9a50, 5));
+  const fire = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2).rotateY(Math.PI / 2), flat(0xffa868, 4));
   fire.position.set(-9.8, -3, 2);
   scene.add(fire);
   const maker = new THREE.PMREMGenerator(kit.renderer);
